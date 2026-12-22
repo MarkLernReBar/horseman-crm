@@ -2084,7 +2084,7 @@ def brief_data(c, owner=None):
         if st and is_open and i not in tasked:
             d["no_next_step"].append(x)
     d["gone_quiet"].sort(key=lambda x: (-(x.get("value") or 0), -x["days"]))
-    d["deadlines"].sort(key=lambda x: x["days"])
+    d["deadlines"].sort(key=lambda x: abs(x["days"]))  # what is near matters; years-old dates are clean-up
     d["no_next_step"].sort(key=lambda x: -(x.get("value") or 0))
     return d
 

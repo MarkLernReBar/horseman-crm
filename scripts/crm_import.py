@@ -314,6 +314,11 @@ def cmd_import(a, c, m):
     t_f = c.objects[o]["title"] if o not in HISTORY else None
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
+    seen = {x["src"] for x in list(c.tasks.values()) + list(c.acts.values()) if not x["deleted"]} if o in HISTORY else set()
+    if o == "activities":
+        for x in c.acts.values():
+            if not x["deleted"] and x["src"] == src:
+                seen |= {(x["text"], x["kind"], i, w) for i in x["on"] for w in (x["at"][:16], None)}
     for line, r in rows:
         vals, at, ext, lost = {}, None, [], []
         for h, t in mp:
@@ -336,7 +341,7 @@ def cmd_import(a, c, m):
                 vals[f] = vs[0]
         try:
             if o in HISTORY:
-                n[_history(c, m, o, vals, ext, src, a)] += 1
+                n[_history(c, m, o, vals, ext, src, seen)] += 1
                 continue
             if a.keep_going:  # what can't be read goes into a note, so the record still comes in and nothing is lost
                 for f, d in c.objects[o]["fields"].items():
@@ -392,7 +397,7 @@ def cmd_import(a, c, m):
     print("saved %s (one undo reverses the whole import)" % tx if tx else "nothing to save")
 
 
-def _history(c, m, o, vals, ext, src, a):
+def _history(c, m, o, vals, ext, src, seen):
     """A past call, email or note, or a task."""
     on, lost = [], []
     for x, ob in vals.get("on", []):
@@ -403,8 +408,9 @@ def _history(c, m, o, vals, ext, src, a):
         raise m.CrmError("none of the records it is about are here, e.g. '%s'" % lost[0])
     src = ext[0] if ext else src
     if o == "tasks":
-        if ext and any(t["src"] == src and not t["deleted"] for t in c.tasks.values()):
+        if ext and src in seen:
             return "exists"
+        seen.add(src)
         done = str(vals.get("done") or "").lower()
         i, _ = c.run([{"do": "task", "title": plain(vals.get("title") or ""), "due": vals.get("due"), "on": on, "owner": vals.get("owner"), "source": src, "_past": True}], quiet=True)[0]
         if done and done not in ("no", "false", "0", "open", "not started", "waiting", "in progress", "deferred"):
@@ -416,12 +422,11 @@ def _history(c, m, o, vals, ext, src, a):
     k = str(vals.get("kind") or "note").lower()
     k = k if k in kinds else next((x for x in kinds if x in k), None) or ("note" if "note" in kinds else kinds[0])
     text = plain(vals.get("text") or "")
-    if ext and any(x["src"] == src and not x["deleted"] for x in c.by_src_list(src)):
-        return "exists"
     # without an id of its own, the same words about the same record at the same time are the same note
-    if not ext:
-        at = c.when(vals["at"]) if vals.get("at") else None
-        if any(x["text"] == text and x["kind"] == k and set(on) & set(x["on"]) and (not at or x["at"][:16] == at[:16]) for x in c.by_src_list(src)):
-            return "exists"
+    at = c.when(vals["at"]) if vals.get("at") else None
+    me = src if ext else (text, k, on[0], at and at[:16])
+    if me in seen:
+        return "exists"
+    seen.add(me)
     c.run([{"do": "log", "kind": k, "text": text, "on": on, "at": vals.get("at"), "source": src, "_past": True, "force": True}], quiet=True)
     return "added"

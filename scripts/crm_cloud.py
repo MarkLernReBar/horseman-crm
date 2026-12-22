@@ -12,7 +12,7 @@ PART = 180000  # characters of events in one document; the database allows 256 K
 PACK_AT = 300  # recent changes before they are packed together
 
 
-META = ("schema", "playbook", "views", "plays", "computed")
+META = ("schema", "playbook", "views", "plays", "computed") + tuple("computed%d" % n for n in range(2, 41))
 
 
 def _state(root):
@@ -73,7 +73,7 @@ def _read(m, i, d):
         if i == "playbook":
             return j if isinstance(j, str) else None
         x = json.loads(j)
-        if i in ("schema", "computed"):
+        if i == "schema" or i.startswith("computed"):
             return x if isinstance(x, dict) else None
         if i in ("views", "plays"):
             end = ".json" if i == "views" else ".md"
@@ -123,7 +123,7 @@ def pull(m, root, files, slug):
         j = v.get("j")
         if k == "computed" and fresh and j and isinstance(json.loads(j).get("$calls"), list):
             m.write_json(os.path.join(root, "calls.json"), json.loads(j)["$calls"])
-        if k == "computed" or j == st["meta"][k]["j"]:
+        if k.startswith("computed") or j == st["meta"][k]["j"]:
             continue
         if not fresh and _meta(root, k) not in (st["meta"][k]["j"], j):
             print("note: %s changed in both places; kept the folder's. Compare before sending." % k)
@@ -202,10 +202,22 @@ def push(m, root, c, out):
                     v = {f: x for f, x in zip(fs, r[1:]) if x is not None}
                     if v:
                         vals[r[0]] = v
-        j = json.dumps(vals, ensure_ascii=False)
-        if len(j.encode()) < 240000 and j != st["meta"].get("computed", {}).get("j"):
-            put("meta/computed", {"j": j, "at": m.utc(m.datetime.now(m.timezone.utc))}, st["meta"].get("computed", {}).get("version"))
-            pend["meta"]["computed"] = j
+        parts, size = [{}], 0
+        for k, v in vals.items():
+            n = len(json.dumps({k: v}, ensure_ascii=False).encode("utf-8"))
+            if parts[-1] and size + n > PART:
+                parts.append({})
+                size = 0
+            parts[-1][k] = v
+            size += n
+        ids = [k for k in META if k.startswith("computed")]
+        if len(parts) > len(ids):
+            print("note: too many calculated values for the page; it shows the first %d documents of them" % len(ids), file=sys.stderr)
+        for k, x in zip(ids, parts + [{}] * len(ids)):
+            j, was = json.dumps(x, ensure_ascii=False), st["meta"].get(k, {})
+            if j != was.get("j") and (x or was.get("j")):
+                put("meta/" + k, {"j": j, "at": m.utc(m.datetime.now(m.timezone.utc))}, was.get("version"))
+                pend["meta"][k] = j
     todo = []
     for tx, t in c.txs.items():
         es = [e for e in t["events"] if e["n"] >= st["known"].get(tx, 0)]

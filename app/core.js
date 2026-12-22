@@ -45,7 +45,12 @@
   // Is this log entry one we could have written? The same rules as sound() in scripts/crm.py.
   const STAMP = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?Z$/,
     DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
-  const realDay = (s) => DAY.test(s) && s.slice(0, 4) > '0001' && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s,
+  const days_ = new Map() // the same few thousand days come up again and again
+  const realDay = (s) => {
+      let r = days_.get(s)
+      if (r === undefined) days_.set(s, (r = DAY.test(s) && s.slice(0, 4) > '0001' && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s))
+      return r
+    },
     realTime = (s) => STAMP.test(s) && realDay(s.slice(0, 10))
   // The value as this kind of field holds it, or null if it can't be one. The same as fit() in scripts/crm.py.
   function fit(d, v) {
@@ -69,7 +74,7 @@
   function sound(e) {
     const str = (v) => typeof v === 'string',
       len = (v) => [...v].length,
-      text = (v) => str(v) && v.length > 0 && len(v) <= 200,
+      text = (v) => str(v) && v.length > 0 && (v.length <= 200 || len(v) <= 200),
       obj = (v) => v != null && typeof v === 'object' && !Array.isArray(v),
       one = (v) => v == null || str(v) || typeof v === 'boolean' || (typeof v === 'number' && isFinite(v)),
       val = (v) => one(v) || (Array.isArray(v) && v.every(one)),
@@ -277,7 +282,7 @@
       return Number(r.f[s.objects[r.o].value]) || 0
     }
     out.quiet.sort((a, b) => val(b.id) - val(a.id) || b.days - a.days)
-    out.dates.sort((a, b) => a.days - b.days)
+    out.dates.sort((a, b) => Math.abs(a.days) - Math.abs(b.days))
     return out
   }
   function show(s, d, v) {

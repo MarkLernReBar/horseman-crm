@@ -205,7 +205,13 @@
         color: var(--dim);
         letter-spacing: 0;
         margin-left: auto;
+        padding-left: 8px;
+        white-space: nowrap;
         font-variant-numeric: tabular-nums;
+      }
+      .col .more,
+      .grp .more {
+        margin-top: 8px;
       }
       .crd {
         display: block;
@@ -231,9 +237,16 @@
         font-size: 14px;
         margin-top: 1px;
       }
+      .crd span s {
+        text-decoration: none;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       .crd span i {
+        flex: none;
         font-style: normal;
         margin-left: auto;
+        white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
       .crd u {
@@ -780,8 +793,24 @@
             el('em', { className: late && t.due ? 'need' : '' }, day(t.due)),
           )
         }
-        const group = (n, xs) =>
-          xs.length ? el('section', { className: 'grp' }, el('h2', {}, n, el('span', {}, xs.length)), xs.slice(0, 25)) : null
+        const num = (n) => n.toLocaleString()
+        // the first n, and a button that brings the next ones
+        function some(xs, n, make) {
+          const out = xs.slice(0, n).map(make)
+          if (xs.length > n) {
+            const b = el('button', { type: 'button', className: 'btn more' }, 'Show more of ' + num(xs.length))
+            let k = n
+            b.onclick = () => {
+              b.before(...xs.slice(k, k + 50).map(make))
+              k += 50
+              if (k >= xs.length) b.remove()
+            }
+            out.push(b)
+          }
+          return out
+        }
+        const group = (n, xs, make) =>
+          xs.length ? el('section', { className: 'grp' }, el('h2', {}, n, el('span', {}, num(xs.length))), some(xs, 25, make)) : null
         const recRow = (i, small, right) =>
           el(
             'button',
@@ -795,7 +824,7 @@
         }
         // calls Claude has prepared, from the calendar and what the CRM knows
         const calls = () =>
-          (extra.$calls || []).filter((x) => Date.parse(x.at) > Date.now() - 36e5 && x.with.every((i) => S.recs[i] && !S.recs[i].deleted)).slice(0, 8)
+          H.list(extra.$calls).filter((x) => x && Date.parse(x.at) > Date.now() - 36e5 && Array.isArray(x.with) && x.with.every((i) => S.recs[i] && !S.recs[i].deleted)).slice(0, 8)
         function clock(at) {
           const o = { hour: 'numeric', minute: '2-digit' }
           o.timeZone = H.zone(S)
@@ -816,45 +845,52 @@
           const say = !H.live(S).length
             ? 'Nothing here yet. Tell it about someone below.'
             : n
-              ? n + (n === 1 ? ' thing' : ' things') + ' to do today'
+              ? num(n) + (n === 1 ? ' thing' : ' things') + ' to do today'
               : b.quiet.length
-                ? 'Nothing due. ' + b.quiet.length + ' gone quiet'
-                : 'All clear'
+                ? 'Nothing due. ' + num(b.quiet.length) + ' gone quiet'
+                : b.dates.length
+                  ? 'Nothing due. ' + num(b.dates.length) + (b.dates.length === 1 ? ' date' : ' dates') + ' to look at'
+                  : 'All clear'
           const cs = calls()
           const today = cs.filter((x) => H.localDay(S, x.at) === H.today(S)).length
           const left = [
             cs.length ? el('section', { className: 'grp' }, el('h2', {}, 'Your calls', el('span', {}, cs.length)), cs.map(callRow)) : null,
             group(
               'Overdue',
-              b.overdue.map((t) => taskRow(t, 1)),
+              b.overdue,
+              (t) => taskRow(t, 1),
             ),
             group(
               'Today',
-              b.today.map((t) => taskRow(t)),
+              b.today,
+              (t) => taskRow(t),
             ),
             group(
               'Next 7 days',
-              b.soon.map((t) => taskRow(t)),
+              b.soon,
+              (t) => taskRow(t),
             ),
             group(
               'No date',
-              b.undated.map((t) => taskRow(t)),
+              b.undated,
+              (t) => taskRow(t),
             ),
           ].filter(Boolean)
           const right = [
             group(
               'Gone quiet',
-              b.quiet.map((x) => recRow(x.id, el('span', { className: 'need' }, x.days + ' days'), value(S.recs[x.id]))),
+              b.quiet,
+              (x) => recRow(x.id, el('span', { className: 'need' }, x.days + ' days'), value(S.recs[x.id])),
             ),
             group(
               'Dates',
-              b.dates.map((x) =>
+              b.dates,
+              (x) =>
                 recRow(
                   x.id,
                   x.days < 0 ? el('span', { className: 'need' }, cap1(x.field) + ' was ' + day(x.date)) : cap1(x.field) + ' ' + day(x.date),
                   value(S.recs[x.id]),
                 ),
-              ),
             ),
           ].filter(Boolean)
           const acts = Object.values(S.acts)
@@ -882,6 +918,12 @@
             el('p', {}, a.text),
           )
         }
+        // a column has room for $1.2M, not for $1,234,567
+        function short(d, n) {
+          const s = H.show(S, d, n)
+          if (Math.abs(n) < 1e6) return s
+          return s.replace(/[\d.,]*\d/, new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(Math.abs(n)))
+        }
         function sub(r) {
           for (const [f, d] of Object.entries(S.objects[r.o].fields)) if (d.type === 'link' && !d.many && r.f[f]) return H.title(S, r.f[f])
           return ''
@@ -907,15 +949,15 @@
                 'h2',
                 { title: st.means || '' },
                 cap1(st.name),
-                el('span', {}, rs.length),
-                sum ? el('i', {}, H.show(S, fs[v], sum)) : null,
+                el('span', {}, num(rs.length)),
+                sum ? el('i', { title: H.show(S, fs[v], sum) }, short(fs[v], sum)) : null,
               ),
-              rs.slice(0, 60).map((r) => {
+              some(rs, 40, (r) => {
                 const c = el(
                   'button',
                   { type: 'button', className: 'crd', draggable: true, onclick: go(r.id) },
                   el('b', {}, H.title(S, r.id)),
-                  el('span', {}, sub(r), value(r) ? el('i', {}, value(r)) : null),
+                  el('span', {}, el('s', {}, sub(r)), value(r) ? el('i', {}, value(r)) : null),
                   Q[r.id] ? el('u', { className: 'need' }, 'Quiet ' + Q[r.id] + ' days') : null,
                 )
                 c.ondragstart = (e) => {
@@ -941,7 +983,7 @@
           const op = all.filter((r) => (H.stageDef(S, r) || {}).kind === 'open'),
             sum = v ? op.reduce((n, r) => n + (Number(r.f[v]) || 0), 0) : 0
           return [
-            el('h1', { className: 'band' }, op.length + ' open' + (sum ? ', ' + H.show(S, fs[v], sum) : '')),
+            el('h1', { className: 'band' }, num(op.length) + ' open' + (sum ? ', ' + H.show(S, fs[v], sum) : '')),
             el('div', { className: 'board' }, cols),
           ]
         }
@@ -1375,7 +1417,7 @@ Rules:
             try {
               pend = H.run(
                 S,
-                out.ops.map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, as }) => ({
+                out.ops.filter((x) => x && x.do && !Array.isArray(x)).map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, as }) => ({
                   do: d,
                   ref,
                   object,
@@ -1513,21 +1555,24 @@ Rules:
               if (c.type === 'removed') m.delete(c.doc.id)
               else {
                 try {
-                  m.set(c.doc.id, JSON.parse(c.doc.data().j))
+                  m.set(c.doc.id, H.list(JSON.parse(c.doc.data().j)))
                 } catch {
                   m.delete(c.doc.id)
                 }
               }
           }
           db.collection('meta').onSnapshot((sn) => {
+            const vals = {}
+            let book
             for (const d of sn.docs) {
               const j = d.data().j
               try {
-                if (d.id === 'schema') schema = JSON.parse(j)
-                if (d.id === 'playbook') extra.$playbook = j
-                if (d.id === 'computed') extra = Object.assign(JSON.parse(j), { $playbook: extra.$playbook })
+                if (d.id === 'schema' && JSON.parse(j).objects) schema = JSON.parse(j)
+                if (d.id === 'playbook') book = j
+                if (/^computed\d*$/.test(d.id)) Object.assign(vals, JSON.parse(j))
               } catch {}
             }
+            if (sn.docs.length) extra = Object.assign(vals, { $playbook: book })
             ready.m = ready.m || !sn.metadata.fromCache || !!schema
             later()
           }, bad)
