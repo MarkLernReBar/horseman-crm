@@ -4,29 +4,17 @@ and app/look.css, its copy for the live page. Edit look.src.css, then: python3 t
 import base64, os, sys, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HORSE = [(500, 1060), (462, 900), (470, 740), (520, 610), (588, 512), (650, 466), (664, 396), (702, 450), (764, 486), (806, 552), (862, 642), (910, 706), (916, 752), (888, 788), (842, 786), (810, 758), (758, 732), (708, 724), (686, 776), (700, 880), (752, 1060)]
-RIDER = [(600, 1100), (610, 760), (660, 560), (622, 478), (520, 418), (404, 392), (284, 418), (178, 466), (122, 560), (98, 700), (66, 860), (-40, 1100)]
-
-
-def path(P, sharp):
-    n, out = len(P), "M%d %d" % P[0]
-    for i in range(n):
-        a, b, c, d = P[i - 1], P[i], P[(i + 1) % n], P[(i + 2) % n]
-        p = b if i in sharp else (b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6)
-        q = c if (i + 1) % n in sharp else (c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6)
-        out += "C%d %d %d %d %d %d" % (*p, *q, *c)
-    return out + "Z"
 
 
 def rider():
-    h, r = path(HORSE, (6, 0, 20)), path(RIDER, (0, 11))
-    s = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='-60 20 1040 900'><defs>"
-         "<radialGradient id='g' cx='404' cy='292' r='265' gradientUnits='userSpaceOnUse'><stop stop-color='#ff6a2b' stop-opacity='.62'/><stop offset='.45' stop-color='#d9431a' stop-opacity='.2'/><stop offset='1' stop-color='#d9431a' stop-opacity='0'/></radialGradient>"
-         "<radialGradient id='c' cx='404' cy='300' r='620' gradientUnits='userSpaceOnUse'><stop stop-color='#b04c78'/><stop offset='.4' stop-color='#5b3266'/><stop offset='1' stop-color='#2a1f42'/></radialGradient>"
-         "<linearGradient id='h' x1='.2' y1='0' x2='.5' y2='1'><stop stop-color='#fff4ea'/><stop offset='1' stop-color='#cdc8e2'/></linearGradient>"
-         "<radialGradient id='e'><stop stop-color='#fff0d8'/><stop offset='.9' stop-color='#ff7d3c'/></radialGradient></defs>"
-         "<ellipse cx='404' cy='292' rx='270' ry='270' fill='url(#g)'/><path fill='url(#c)' d='%s'/><path fill='url(#c)' d='M276 292C284 362 288 396 254 430V482H554V430C520 396 524 362 532 292Z'/>"
-         "<ellipse cx='404' cy='292' rx='128' ry='36' fill='url(#e)'/><path fill='url(#h)' stroke='#0f0b18' stroke-width='26' paint-order='stroke' d='%s'/></svg>") % (r, h)
+    """The mark in the band: an edge of light on a shoulder, and an open collar. Nobody is drawn."""
+    s = ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 720'><defs>"
+         "<linearGradient id='l' x1='0' y1='1' x2='.75' y2='0'><stop stop-color='#d6cdf0' stop-opacity='0'/><stop offset='.55' stop-color='#d6cdf0' stop-opacity='.85'/><stop offset='1' stop-color='#d6cdf0' stop-opacity='.5'/></linearGradient>"
+         "<linearGradient id='r' x1='1' y1='1' x2='.25' y2='0'><stop stop-color='#d6cdf0' stop-opacity='0'/><stop offset='.6' stop-color='#d6cdf0' stop-opacity='.24'/><stop offset='1' stop-color='#d6cdf0' stop-opacity='.2'/></linearGradient></defs>"
+         "<g fill='none' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'>"
+         "<path stroke='url(#l)' d='M308 150C340 206 366 262 374 318C302 352 192 366 122 420C54 474 34 580 14 720'/>"
+         "<path stroke='url(#r)' d='M692 150C660 206 634 262 626 318C698 352 808 366 878 420C946 474 966 580 986 720'/></g>"
+         "<ellipse cx='500' cy='148' rx='192' ry='46' fill='#ff7f45'/></svg>")
     return "url(\"data:image/svg+xml,%s\")" % urllib.parse.quote(s, safe=" '=:/,;().-")
 
 

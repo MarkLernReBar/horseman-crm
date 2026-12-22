@@ -14,13 +14,13 @@ button,input,select,textarea{font:inherit;color:inherit}
 h1,h2{font-family:var(--display);font-weight:500;margin:0;letter-spacing:-.006em;overflow-wrap:anywhere}
 h1{font-size:46px;line-height:1.02;text-wrap:balance}h2{font-size:23px;line-height:1.15}
 :focus-visible{outline:2px solid var(--hot);outline-offset:2px}.band :focus-visible,.nite :focus-visible{outline-color:var(--ember)}
-/* the band: night, with the rider standing on its lower edge */
-.band{--pad:max(20px,(100% - 1200px)/2);position:relative;background:var(--rider) right calc(var(--pad) - 6px) bottom/auto min(150px,100%) no-repeat,var(--night);color:var(--bone);padding:34px calc(var(--pad) + 200px) 34px var(--pad)}
+/* the band: night, with an open collar at its lower edge */
+.band{--pad:max(20px,(100% - 1200px)/2);position:relative;background:var(--rider) right calc(var(--pad) - 6px) bottom/auto min(118px,84%) no-repeat,var(--night);color:var(--bone);padding:34px calc(var(--pad) + 200px) 34px var(--pad)}
 .band small,.band .by{font:15px/1.4 var(--text);color:var(--mist);letter-spacing:0}
 /* night, floating above the page */
 .nite{background:var(--night);color:var(--bone);border:0;box-shadow:0 0 0 1px var(--seam),0 14px 40px rgb(15 11 24/.3)}
 /* needs you: the open collar, lit */
 .need{color:var(--hot);font-weight:550}.need::before{content:"";display:inline-block;width:13px;height:5px;border-radius:50%;background:var(--ember);margin-right:7px;vertical-align:.17em}
-@media(max-width:760px){h1{font-size:36px}h2{font-size:21px}.band{--pad:16px;background-size:auto min(112px,100%);background-position:right 4px bottom;padding-block:24px;padding-right:138px}}
+@media(max-width:760px){h1{font-size:36px}h2{font-size:21px}.band{--pad:16px;background-size:auto min(84px,76%);background-position:right 4px bottom;padding-block:24px;padding-right:138px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media print{.band{background:none;color:#000;padding-inline:0}}

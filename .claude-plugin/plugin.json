@@ -1,7 +1,7 @@
 {
   "name": "horseman-crm",
   "displayName": "Horseman CRM",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "The headless CRM. Fills itself from your inbox and call recordings, prepares you for the next call, lives on your phone and draws whatever view you ask for. No server, no seats. Free.",
   "author": {
     "name": "Mark Lerner"
@@ -18,5 +18,7 @@
     "dashboards",
     "local-first",
     "plain-text"
-  ]
+  ],
+  "homepage": "https://github.com/MarkLernReBar/horseman-crm",
+  "repository": "https://github.com/MarkLernReBar/horseman-crm"
 }

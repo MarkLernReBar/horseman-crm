@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time
 from datetime import date, datetime, timedelta, timezone
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",

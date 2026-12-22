@@ -36,7 +36,7 @@ Or connect your email and say **"set me up"**. A few minutes later your own busi
 In Claude Code:
 
 ```
-/plugin marketplace add marklernrebar/horseman-crm
+/plugin marketplace add MarkLernReBar/horseman-crm
 /plugin install horseman-crm@horseman-crm
 ```
 
