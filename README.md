@@ -52,7 +52,7 @@ It needs Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
 | `crm` | Every day: look up, add, log, follow up, ask |
 | `capture` | Logging recorded calls, email and calendar |
 | `connect` | Tying in other systems and keeping them in step |
-| `import` | Moving in from HubSpot, Salesforce or a spreadsheet, and out again |
+| `import` | Moving in from HubSpot, Salesforce or a messy Excel sheet, with the notes, calls and tasks, and out again |
 | `view` | Boards, dashboards, pages and anything else to look at |
 | `extend` | Rules, calculated fields, scores, playbooks, and reviewing its own design |
 | `brief` | What to do today, pipeline review, call prep, clean-up |
@@ -86,7 +86,7 @@ The script does what a language model shouldn't be trusted to do from memory: st
 - **Nothing happens by itself between runs.** No web forms, email sequences, open tracking or instant lead routing. A schedule covers daily work, not a reply within a minute.
 - **Saved views are snapshots.** They show when they were made. The live page is always current, except for calculated fields and automation rules, which catch up when Claude next opens the CRM.
 - **No per-person permissions.** Anyone with the folder can read all of it.
-- **It suits small teams.** In our test, with 23,000 records and 40,000 activities, everyday commands took about 0.9 to 1.3 seconds. Hundreds of thousands of entries will feel slow.
+- **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands took two to three seconds. Hundreds of thousands of entries will feel slow.
 - **It needs somewhere that lasts.** A live page, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page needs a Claude plan and app that can publish artifacts with a database, and holds about 100 MB.
 - **It can be wrong.** Claude reads your mail and notes and makes judgments. That is why every fact has a source and every change has an undo.
 
@@ -112,6 +112,6 @@ The live page and every view share one style file. To restyle them, edit the sou
 
 Python standard library and plain JavaScript, nothing to install or build. Tests: `python3 -m unittest discover -s tests` (Node adds the checks that the page and the scripts agree).
 
-How well does Claude actually use it? `python3 quality/run.py` gives it 52 messy real-world requests and checks the CRM afterwards, not just the reply. It uses your own Claude Code account. Please run it with any change to a skill, and add a case for anything it got wrong for you. Starter designs for trades and industries we don't know are especially welcome in `skills/build/starters`.
+How well does Claude actually use it? `python3 quality/run.py` gives it 56 messy real-world requests and checks the CRM afterwards, not just the reply. It uses your own Claude Code account. Please run it with any change to a skill, and add a case for anything it got wrong for you. Starter designs for trades and industries we don't know are especially welcome in `skills/build/starters`.
 
 MIT license. Not affiliated with any of the products named here.

@@ -15,7 +15,7 @@ GUESS = {"email": "email|e-mail|email address|work email|e-mail 1 - value", "pho
          "owner": "owner|contact owner|deal owner|company owner|assigned to|activity assigned to", "text": "text|note|notes|note body|body|description|comments|activity notes|call notes|meeting notes",
          "at": "date|activity date|created|create date|date created|timestamp|time", "on": "company|contact|name|record|associated contact|associated company", "kind": "kind|type|activity type",
          "due": "due|due date", "done": "done|completed|complete|status"}
-BEGAN = ("create date", "created", "created at", "created date", "date created", "created time", "add time", "deal created")
+BEGAN = ("date", "date added", "added", "added on", "create date", "created", "created at", "created date", "date created", "created time", "add time", "deal created")
 OWN_ID = ("record id", "record id contact", "record id company", "record id deal", "id")
 
 
@@ -200,6 +200,18 @@ def draft(m, c, o, heads, rows):
                 if len(vs) <= 40 and any(v.lower() not in [x.lower() for x in ops] for v in vs):
                     out[h] = {"field": f, "values": {v: next((x for x in ops if key(x) == key(v)), None)
                                                     or next((ends[k] for k in ends if k in key(v)), "?") for v in vs}}
+    if t:
+        money = [f for f, d in fs.items() if d["type"] == "money"]
+        for h in heads:
+            k = key(h)
+            if h not in out and t not in used and k in (o, o + " name", o.replace("_", " "), o.replace("_", " ") + " name"):
+                out[h] = t  # a "Customer" column, when importing customers, is their name
+                used.add(t)
+            elif h not in out and len(money) == 1 and money[0] not in used and (re.search(r"[$\u20ac\u00a3]", h) or set(k.split()) & {"price", "quote", "amount", "value", "cost", "total", "budget", "fee"}):
+                out[h] = money[0]
+                used.add(money[0])
+            elif h not in out and k in ("notes", "note", "comments", "comment", "remarks", "details") and any(r.get(h) for _, r in rows):
+                out[h] = "@note"
     for h in heads:  # "Associated Contact IDs", "AccountId": the linked record's id in the old system
         k = key(re.sub(r"([a-z])([A-Z])", r"\1 \2", h))
         if h not in out and re.search(r"\bids?$", k) and k not in OWN_ID:
@@ -237,8 +249,8 @@ def check_map(m, c, o, mp, heads):
         elif not isinstance(f, str) or not f or set(t) - KEYS or not isinstance(t.get("values") or {}, dict) or any(not isinstance(t.get(k, "x"), str) for k in ("join", "system", "object", "split")):
             errs.append("'%s': write a field name, or {\"field\": ..., with any of %s}" % (h, ", ".join(sorted(KEYS - {"field"}))))
         elif f.startswith("@"):
-            if o in HISTORY and not f.startswith("@id:") or f != "@at" and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
-                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began) and @id:hubspot (its id there)" % (h, f))
+            if o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note") and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
+                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record) and @id:hubspot (its id there)" % (h, f))
         elif o in HISTORY:
             if f not in HISTORY[o]:
                 errs.append("'%s': %s take %s" % (h, o, ", ".join(HISTORY[o])))
@@ -316,12 +328,13 @@ def cmd_import(a, c, m):
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
     seen = {x["src"] for x in list(c.tasks.values()) + list(c.acts.values()) if not x["deleted"]} if o in HISTORY else set()
+    noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if any(t["field"] == "@note" for _, t in mp) else set()
     if o == "activities":
         for x in c.acts.values():
             if not x["deleted"] and x["src"] == src:
                 seen |= {(x["text"], x["kind"], i, w) for i in x["on"] for w in (x["at"][:16], None)}
     for line, r in rows:
-        vals, at, ext, lost = {}, None, [], []
+        vals, at, ext, lost, says = {}, None, [], [], []
         for h, t in mp:
             f = t["field"]
             vs = values(t, r[h]) if r[h] else []
@@ -329,6 +342,8 @@ def cmd_import(a, c, m):
                 continue
             if f == "@at":
                 at = at or vs[0]
+            elif f == "@note":
+                says.append((h, plain(r[h])))
             elif f.startswith("@id:"):
                 ext += [f[4:] + ":" + x for x in vs]
             elif f == "on" and o in HISTORY:
@@ -368,8 +383,14 @@ def cmd_import(a, c, m):
             i, what = c.run([{"do": "add", "object": o, "set": vals, "source": src, "at": at, "on_match": a.on_match,
                               "force": a.force, "create_links": a.create_links, "_past": True, "ext": ext}], quiet=True)[0]
             n[what] += 1
+            kinds = c.schema.get("activity_kinds") or ["note"]
+            for h, x in says:
+                x = x if len(says) == 1 else "%s: %s" % (h, x)
+                if (i, x) not in noted:
+                    noted.add((i, x))
+                    n["notes"] += 1
+                    c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": at, "_past": True, "force": True, "text": x}], quiet=True)
             if lost and what == "added":
-                kinds = c.schema.get("activity_kinds") or ["note"]
                 c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": at, "_past": True, "force": True,
                         "text": "Could not be read when this was imported. " + "; ".join(lost)}], quiet=True)
         except Err as x:
@@ -377,6 +398,8 @@ def cmd_import(a, c, m):
     made = [x for x in c.notes if x.startswith("created ")]
     miss = [x for x in c.notes if " is missing " in x]
     print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
+    if n["notes"]:
+        print("%d notes kept with them" % n["notes"])
     if made:
         print("%d linked records created, e.g. %s" % (len(made), made[0][8:]))
     if noname:

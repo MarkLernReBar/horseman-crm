@@ -20,7 +20,8 @@ is more complete.
 ## Steps
 
 1. **Look.** `crm.py import <object> <file.csv>` with no map changes nothing. It shows each column,
-   how full it is, its values, and a draft map. Turn an Excel sheet into CSV first.
+   how full it is, its values, and a draft map. It reads CSV, Excel (`--sheet` picks the sheet) and a JSON list, such as
+   what a connector returned. A `?` in the draft is a value you must place before it will run.
 2. **Decide what not to bring.** Old CRMs are mostly dead weight. Say what you see ("2,100 of 3,400
    contacts have no activity since 2024") and recommend a cut. It is the user's choice.
 3. **Map.** Write a JSON file, column to field:
@@ -40,12 +41,15 @@ is more complete.
    - `values` translates old options to new ones. Map every distinct value, and show the user the stage mapping:
      it is where meaning gets lost.
    - `@at` is when the record really began, so ages are right.
+   - `@note` keeps a column as a note on the record. Use it for Notes and Comments, and for facts with no field that they want kept.
+   - Two columns mapped to one `many` field are both kept. `"split": ","` cuts a cell that uses commas.
    - For a source with ids, map the id column to `"@id:hubspot"`. It makes re-runs safe. A column holding the ids of
      linked records takes `"system"`: `"Associated Company IDs": {"field": "company", "system": "hubspot"}`.
 4. **Order.** Companies, then people, then deals. A link must point at something that exists.
    `--create-links` makes missing ones from the name alone; good for a flat spreadsheet, bad when
    a companies file is coming.
 5. **Try.** Add `--dry-run`. Read every reason for rows not imported and fix the map or the schema. Don't force past them.
+   For the few that are left ("TBD" as a price), `--keep-going` brings the record in and keeps what couldn't be read as a note on it.
 6. **Import**, one object at a time. A matching email, domain or other unique value fills only the empty fields
    (`--on-match update` overwrites instead). One `undo` reverses a whole import.
 7. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline`,
@@ -57,9 +61,17 @@ what it needs.
 
 ## Notes, calls and tasks
 
-`import` handles records. For activity history, write a short script that turns the export into `batch` operations
-(`log` with `at`, `on` and `source` set to the old id), at most a few thousand to a batch. Bring what is on open deals and
-current customers. Leave the rest in the export file, kept beside the CRM.
+Import records first, with their old ids. Then `crm.py import activities notes.csv` and `crm.py import tasks tasks.csv` work the same way.
+Activities take `on`, `text`, `at` and `kind`; tasks take `title`, `on`, `due`, `done` and `owner`:
+
+```json
+{"Record ID": "@id:hubspot", "Activity date": "at", "Note body": "text", "Type": "kind",
+ "Associated Contact IDs": {"field": "on", "system": "hubspot", "object": "contact"},
+ "Associated Deal IDs": {"field": "on", "system": "hubspot", "object": "deal"}}
+```
+
+Several columns can point at `on`. Name the `object`, because a contact and a deal can have the same old id. Rows about records that
+weren't imported are counted and left out, web page code is turned into plain text, and running it twice adds nothing.
 
 ## Before they cancel the old one
 
@@ -69,5 +81,5 @@ keep the full export.
 
 ## Out
 
-`crm.py export <object> file.csv` for a spreadsheet, `export json file.json` for everything,
+`crm.py export <object> file.csv` for a spreadsheet (also `activities` and `tasks`), `export json file.json` for everything,
 `export sqlite file.db` for a real database that other tools can open. Nothing is locked in.

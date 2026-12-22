@@ -579,7 +579,9 @@
           const h = live(s, o).find(
             (r) =>
               norm(title(s, r.id)) === norm(v[ob.title]) &&
-              !Object.entries(ob.fields).some(([f, d]) => d.unique && !blank(v[f]) && !blank(r.f[f])),
+              !Object.entries(ob.fields).some(
+                ([f, d]) => (d.unique || (sf && d.type === 'link' && !d.many)) && !blank(v[f]) && !blank(r.f[f]) && JSON.stringify(v[f]) !== JSON.stringify(r.f[f]),
+              ),
           )
           if (h) throw new Stop(title(s, h.id) + ' is already here')
         }

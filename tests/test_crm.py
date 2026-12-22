@@ -548,7 +548,7 @@ class Damage(Base):
 
     def test_design_mistakes_are_explained(self):
         for fn, says in [(lambda s: s["objects"]["deal"]["fields"]["amount"].update(requred=True), 'Did you mean "required"'),
-                         (lambda s: s.update(timezone="New York"), "America/New_York"), (lambda s: s["objects"]["deal"].update(stale_days="7"), "number of days"),
+                         *([(lambda s: s.update(timezone="New York"), "America/New_York")] if crm.zone("New York") is None else []), (lambda s: s["objects"]["deal"].update(stale_days="7"), "number of days"),
                          (lambda s: s.update(activity_kinds=["note", 5]), "list of words"), (lambda s: s.update(currency=None), "leave it out"),
                          (lambda s: s["objects"].update(deal=[]), "deal")]:
             self.assertIn(says, self.edit_schema(fn, code=2))
@@ -587,6 +587,13 @@ class Damage(Base):
         self.ok("view", "overview")
         self.assertEqual(self.rows("SELECT amount FROM deal"), [{"amount": 9}])
 
+    def test_same_name_for_two_customers(self):
+        self.ok("add", "deal", "name=Gutter", "company=Orr", "--create-links")
+        self.ok("add", "deal", "name=Gutter", "company=Tanner", "--create-links")
+        self.no(3, "add", "deal", "name=Gutter", "company=Orr")
+        self.no(3, "add", "deal", "name=Gutter")
+        self.assertNotIn("DUPLICATE", self.ok("check"))
+
     def test_changing_many_at_once(self):
         self.batch(*[{"do": "add", "object": "deal", "set": {"name": "D%d" % i, "amount": i}} for i in range(20)])
         self.assertIn("10 would change", self.ok("change", "deal", "--where", "amount>=10", "problem=slow", "--dry-run"))
@@ -624,6 +631,7 @@ class Damage(Base):
         self.assertIn("Jonson", out)
         self.assertNotIn("Unit", out)
 
+    @unittest.skipUnless(hasattr(crm.time, "tzset"), "Windows can't switch time zone inside a program")
     def test_summer_time_on_this_computer(self):
         env, z = os.environ.get("TZ"), crm.Local()
         os.environ["TZ"] = "America/New_York"
@@ -725,6 +733,19 @@ class Import(Base):
         self.assertEqual([self.rows(x) for x in ask], want)
         self.d = there
 
+    def test_notes_and_a_flat_sheet(self):
+        f = os.path.join(self.tmp, "a.csv")
+        save(f, "Company,Quote $,Notes,Date\nAcme,\"$14,200\",wants charcoal,11/3/2026\nBolt,900,,11/4/2026\n")
+        self.edit_schema(lambda s: s.update(date_order="mdy"))
+        self.assertIn('"Company": "name"', self.ok("import", "company", f))
+        look = self.ok("import", "deal", f)
+        m = json.loads(look.split("draft map:")[1])
+        self.assertEqual(m, {"Company": "company", "Quote $": "amount", "Notes": "@note", "Date": "@at"})
+        m = {"Company": "name", "Notes": "@note", "Date": "@at"}
+        for _ in 1, 2:
+            self.imp("company", f, map=m)
+        self.assertEqual(self.rows("SELECT text, substr(at,1,10) d FROM activities"), [{"text": "wants charcoal", "d": "2026-11-03"}])
+
     def test_ugly_files(self):
         f = os.path.join(self.tmp, "a.csv")
         rows = [["Notes about this file"], ["Name", "Email", "Email", "Name"], ["Ana", "a@x.com", "b@x.com", "x"], ["J\u00fcrgen", "j@x.com", "", ""]]
@@ -743,7 +764,7 @@ class Import(Base):
             self.no(2, "import", "contact", f)
         save(f, json.dumps({"results": [{"id": "7", "properties": {"name": "Api Co"}}]}))
         self.assertIn("1 added", self.imp("company", f, map={"id": "@id:hubspot", "name": "name"}))
-        for bad in ([], None, {"name": 5}, {"name": {"field": "x"}}, {"nope": "name"}, {"name": "@note"}, {"name": {"field": "name", "values": 5}}):
+        for bad in ([], None, {"name": 5}, {"name": {"field": "x"}}, {"nope": "name"}, {"name": "@nope"}, {"name": {"field": "name", "values": 5}}):
             self.imp("company", f, map=bad, code=2)
 
 

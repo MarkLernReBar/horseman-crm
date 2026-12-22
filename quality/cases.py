@@ -53,6 +53,13 @@ CASES = [
  ("two-calls", "Two calls today: Tom wants references, and Priya asked me to check back in January.", [(ON("Tom Blake"), 1), (ON("Priya Shah"), 1)], [L("call", "Wants references.", "Tom Blake", "Blue Ridge rollout"), L("call", "Asked to check back in January.", "Priya Shah", "Ironwood expansion")]),
  ("no-invent", "Met Rosa from Cordova Freight at the trade show. Interested, wants a call after the holidays.", [("SELECT count(*) FROM contact WHERE name LIKE 'Rosa%'", 1), ("SELECT count(*) FROM company WHERE name LIKE 'Cordova%'", 1), ("SELECT count(*) FROM contact WHERE name LIKE 'Rosa%' AND email IS NOT NULL", 0), ("SELECT count(*) FROM deal WHERE amount IS NOT NULL", 4)],
   [A("company", "c", name="Cordova Freight"), A("contact", "r", name="Rosa", company="$c"), L("meeting", "Met at the trade show. Interested. Wants a call after the holidays.", "$r")]),
+ ("regular", "Remind me to check in with Priya every six weeks, starting {+7}.", [("SELECT due FROM tasks WHERE repeats='6w'", "{+7}"), ("SELECT count(*) FROM tasks WHERE done_at IS NULL", 3)],
+  [{"do": "task", "title": "Check in with Priya", "due": "{+7}", "every": "6w", "on": ["Priya Shah"]}]),
+ ("reschedule", "Push the call with Tom to {+4}.", [("SELECT due FROM tasks WHERE title='Call Tom about pricing' AND done_at IS NULL", "{+4}"), ("SELECT count(*) FROM tasks WHERE done_at IS NULL", 2)],
+  [{"do": "edit_task", "ref": "Call Tom about pricing", "due": "{+4}"}]),
+ ("misspelled", "Prya at Ironwod says the freeze is lifted", [(ON("Priya Shah"), 1), (N("contact"), 5), (N("company"), 5)], [L("note", "The budget freeze is lifted.", "Priya Shah", "Ironwood expansion")]),
+ ("came-in-paste", "Import these as notes on the right people:\nDate,Who,Note\n{-20},dana@hartley.com,Asked about security\n{-19},tom@blueridge.com,Wants two references",
+  [("SELECT count(*) FROM activities WHERE substr(at,1,10) IN ('{-20}','{-19}')", 2), (N("contact"), 5)], [L("note", "Asked about security.", "dana@hartley.com", at="{-20}"), L("note", "Wants two references.", "tom@blueridge.com", at="{-19}")]),
  # --- adding without making a mess
  ("dup-email", "Add Dana R, dana@hartley.com, she's at Hartley", [(N("contact"), 5), ("SELECT count(*) FROM contact WHERE email LIKE '%dana@hartley.com%'", 1), ("reply", r"(?i)already|exist|there|have (her|him|them|it)")], "Dana Reyes is already in there with that email."),
  ("dup-company", "Add a company called Hartley Haulage Inc.", [(N("company"), 5), ("reply", r"(?i)already|exist|there|have (her|him|them|it)")], "Hartley Haulage is already there."),

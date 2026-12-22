@@ -73,11 +73,14 @@ CRM_JSON
 
 Those names are an example. Use the ones in this schema. Operations:
 `add` (object, set, create_links, on_match), `set` (ref, set), `log` (kind, text, on),
-`task` (title, due, owner, on), `edit_task` (ref, title, due, owner), `done`, `reopen`, `delete`,
+`task` (title, due, owner, on, every), `edit_task` (ref, title, due, owner, every), `done`, `reopen`, `delete`,
 `restore` (ref), `merge` (keep, drop). `add` and `set` also take `ext`, the record's id in another system:
 `{"hubspot":"123"}`. After that `hubspot:123` finds it. All take `source`, `at` and `force`. In `set`, `"tags+"`
 adds to a list field, `"tags-"` removes, and `""` clears. For a single `log` or `add` with text from
 someone else, use `batch` too.
+
+**Something regular** ("call her every six weeks") is a task with `every`: `6w`, `1m`, `3m`, `1y`. Doing it makes the next one.
+**The same change to many**: `change deal --where "owner='sam'" owner=ana --dry-run`. Show the count and names, then run it without `--dry-run`.
 
 **Do it, then say it.** When the user states a fact or asks for a change, write it without asking
 first. Then say in a line or two what was saved, including anything you worked out yourself. Undo is

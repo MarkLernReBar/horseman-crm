@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -113,7 +113,10 @@ DAY = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\Z")
 class Local(tzinfo):
     """This computer's time zone, summer time included. datetime.astimezone() alone gives today's offset for every date."""
     def utcoffset(self, dt):
-        t = time.localtime(time.mktime((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, 0, 0, -1)))
+        try:
+            t = time.localtime(time.mktime((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, 0, 0, -1)))
+        except (OverflowError, ValueError, OSError):  # before 1970, on Windows
+            t = time.localtime()
         return timedelta(seconds=t.tm_gmtoff)
 
     def dst(self, dt):
@@ -1090,6 +1093,11 @@ class Crm:
                 flat[k] = v
         return flat, finish
 
+    def apart(self, o, a, b):
+        """The same name, but surely two things: two different emails, or a "Gutter" job for two customers."""
+        fs, sf = self.objects[o]["fields"], self.stage_of[o]
+        return any((d.get("unique") or (sf and d["type"] == "link" and not d.get("many"))) and a.get(f) and b.get(f) and a[f] != b[f] for f, d in fs.items())
+
     def _create_link(self, o, text, src):
         i = new_id(o)
         vals = {self.objects[o]["title"]: text}
@@ -1266,9 +1274,9 @@ class Crm:
             if not force and not ob.get("allow_same_name"):
                 dup = []
                 for i in self.titles.get((o, norm_title(t)), []):
-                    f = self.recs[i]["f"]
-                    # two different emails (or domains) under one name are two people
-                    if not any(d.get("unique") and flat.get(fn) and f.get(fn) for fn, d in ob["fields"].items()):
+                    if not self.apart(o, flat, self.recs[i]["f"]):
+                        if op.get("_past") and src and self.recs[i]["src"] == src and op.get("on_match") != "error":
+                            return i, "exists"  # the same file again
                         dup.append(i)
                 if dup:
                     raise Blocked("possible duplicate of:\n  %s\nUpdate that record, or force it if this really is a different %s." % (
@@ -2320,8 +2328,9 @@ def cmd_check(a, c):
     blocks = {}
     for (o, t), ids in c.titles.items():
         if ids and not c.objects[o].get("allow_same_name"):
-            if len(ids) > 1:
-                add("possible duplicate", "%s: %s" % (o, "; ".join("%s (%s)" % (c.title(i), i) for i in ids[:6])), ids[0])
+            same = [i for i in ids if any(j != i and not c.apart(o, c.recs[i]["f"], c.recs[j]["f"]) for j in ids[:200])]
+            if same:
+                add("possible duplicate", "%s: %s" % (o, "; ".join("%s (%s)" % (c.title(i), i) for i in same[:6])), same[0])
             # names that differ by a number ("Unit 12", "Unit 13") are different things
             n = "".join(re.findall(r"\d+", t))
             for k in ("a" + t[:4], "z" + t[-4:]):  # alike at the start, or at the end: "Jonson Roofing", "Johnson Roofing"
