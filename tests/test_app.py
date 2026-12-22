@@ -207,7 +207,7 @@ class Cloud(Base):
         self.assertTrue(os.path.isfile(os.path.join(other, "calls.json")))
         self.ok("purge", "jo@acme.com", "--confirm")
         self.push(db)
-        self.assertNotIn("Marsh", open(os.path.join(self.d, "calls.json")).read())
+        self.assertNotIn("Marsh", test_crm.read(os.path.join(self.d, "calls.json")))
         self.assertEqual([x["title"] for x in json.loads(db.d["meta/computed"]["data"]["j"])["$calls"]], ["Moved"])
 
 

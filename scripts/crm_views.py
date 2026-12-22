@@ -62,14 +62,31 @@ def build(c, m, spec, params):
     Err, out, errs = m.CrmError, [], []
     if not isinstance(spec, dict) or not isinstance(spec.get("blocks"), list) or not spec["blocks"]:
         raise Err('a view needs "title" and a list of "blocks"')
+    for k in ("title", "means", "published"):
+        if not isinstance(spec.get(k, ""), str):
+            raise Err('the view\'s "%s" must be text' % k)
     for n, b in enumerate(spec["blocks"]):
         w = "block %d (%s)" % (n + 1, b.get("type") if isinstance(b, dict) else "?")
         try:
+            if not isinstance(b, dict):
+                raise Err("each block must be an object with a type")
             t = b.get("type")
+            for k, v in b.items():
+                if k in ("type", "title", "note", "sql", "object", "width", "record") and not isinstance(v, str) and v is not None:
+                    raise Err('"%s" must be text' % k)
+            items = b.get("items") or []
+            if not isinstance(items, list) or any(not isinstance(i, dict) or any(not isinstance(i.get(k, ""), str) for k in ("sql", "label", "format", "good_when")) for i in items):
+                raise Err('"items" must be a list, each with a label and sql')
+            if not isinstance(b.get("format") or {}, (str, dict)) or not all(isinstance(v, str) for v in (b["format"].values() if isinstance(b.get("format"), dict) else ())):
+                raise Err('"format" must be a word, or a word for each column')
+            if not (isinstance(b.get("limit", 1), int) and 0 < b.get("limit", 1) <= 100000):
+                raise Err('"limit" must be a whole number of rows')
+            if not isinstance(b.get("columns") or [], list) or not all(isinstance(v, str) for v in b.get("columns") or []):
+                raise Err('"columns" must be a list of names')
             if t not in TYPES:
                 raise Err("unknown type.%s Types: %s" % (m.close(t, TYPES), ", ".join(TYPES)))
             fm = b.get("format") or {}
-            for f in ([fm] if isinstance(fm, str) else fm.values()) if t != "metrics" else [i.get("format", "number") for i in b.get("items") or []]:
+            for f in ([fm] if isinstance(fm, str) else fm.values()) if t != "metrics" else [i.get("format", "number") for i in items]:
                 if f not in FORMATS:
                     raise Err("unknown format '%s'. Formats: %s" % (f, ", ".join(sorted(FORMATS))))
             x = {"type": t, "title": b.get("title"), "note": b.get("note"), "half": b.get("width") == "half", "format": fm}
@@ -77,7 +94,7 @@ def build(c, m, spec, params):
                 x["text"] = str(b.get("text", ""))
             elif t == "metrics":
                 x["items"] = []
-                for i in b.get("items") or []:
+                for i in items:
                     cols, rows, _ = c.select(i["sql"], 1, params)
                     x["items"].append({"label": i["label"], "value": rows[0][0] if rows else None, "format": i.get("format", "number"), "good": i.get("good_when")})
             elif t == "record":
@@ -109,7 +126,7 @@ def build(c, m, spec, params):
                     x["order"] = order + [k for k in seen if k not in order]
             out.append(x)
         except KeyError as e:
-            errs.append("%s: missing %s. It takes %s" % (w, e, TYPES.get(b.get("type"), "")))
+            errs.append("%s: missing %s. It takes %s" % (w, e, TYPES.get(str(b.get("type")), "")))
         except Err as e:
             errs.append("%s: %s" % (w, e))
     if errs:

@@ -798,7 +798,7 @@
           (extra.$calls || []).filter((x) => Date.parse(x.at) > Date.now() - 36e5 && x.with.every((i) => S.recs[i] && !S.recs[i].deleted)).slice(0, 8)
         function clock(at) {
           const o = { hour: 'numeric', minute: '2-digit' }
-          if (schema.timezone) o.timeZone = schema.timezone
+          o.timeZone = H.zone(S)
           const d = H.localDay(S, at)
           return (d === H.today(S) ? '' : cap1(day(d)) + ', ') + new Date(at).toLocaleTimeString(undefined, o)
         }

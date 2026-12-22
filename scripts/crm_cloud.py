@@ -12,6 +12,9 @@ PART = 180000  # characters of events in one document; the database allows 256 K
 PACK_AT = 300  # recent changes before they are packed together
 
 
+META = ("schema", "playbook", "views", "plays", "computed")
+
+
 def _state(root):
     p = os.path.join(root, ".cloud.json")
     if os.path.isfile(p):
@@ -63,17 +66,40 @@ def _split(evs):
         yield part
 
 
+def _read(m, i, d):
+    """What a document holds, checked; None if it is damaged. A damaged one is reported and left alone on the page."""
+    try:
+        j = d["j"]
+        if i == "playbook":
+            return j if isinstance(j, str) else None
+        x = json.loads(j)
+        if i in ("schema", "computed"):
+            return x if isinstance(x, dict) else None
+        if i in ("views", "plays"):
+            end = ".json" if i == "views" else ".md"
+            return x if isinstance(x, dict) and all(
+                isinstance(b, str) and n.endswith(end) and n[0] not in "._" and os.path.basename(n) == n and "\\" not in n and "\0" not in n for n, b in x.items()) else None
+        return x if isinstance(x, list) and all(map(m.sound, x)) else None
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
 def pull(m, root, files, slug):
     """Bring the page's documents into the folder. Creates the folder the first time."""
     st, evs, meta, new = _state(root), [], {}, 0
     st["slug"] = slug or st["slug"]
     st["logdocs"], st["basedocs"] = {}, {}
     for i, d, ver in _docs(files):
-        if i in ("schema", "playbook", "views", "plays", "computed"):
+        got = _read(m, i, d)
+        if got is None:
+            print("note: the page's '%s' document is damaged; skipped, and left as it is on the page" % i)
+            if i not in META:
+                continue
+            st["meta"][i] = {"version": ver, "j": st["meta"].get(i, {}).get("j")}
+        elif i in META:
             meta[i] = d
             st["meta"][i] = {"version": ver, "j": st["meta"].get(i, {}).get("j")}
-        elif "j" in d:
-            got = json.loads(d["j"])
+        else:
             evs += got
             if i.startswith("tx_"):
                 st["logdocs"][i] = ver
@@ -82,7 +108,11 @@ def pull(m, root, files, slug):
                 st["bases"] = max(st["bases"], int("".join(c for c in i if c.isdigit()) or 0))
     fresh = not os.path.isfile(os.path.join(root, "crm.json"))
     if fresh and "schema" not in meta:
-        raise m.CrmError("no schema document in those files; read the 'meta' collection too")
+        raise m.CrmError("no usable schema document in those files; read the 'meta' collection too")
+    if "schema" in meta:  # before anything is written
+        errs = m.validate_schema(json.loads(meta["schema"]["j"]))
+        if errs:
+            raise m.CrmError("the page's schema has problems:\n  - " + "\n  - ".join(errs))
     for d in ("log", "views", "plays"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     if fresh:
@@ -91,7 +121,7 @@ def pull(m, root, files, slug):
         m.install_self(root)
     for k, v in meta.items():  # the page's copy wins unless the folder's has changed since the last sync
         j = v.get("j")
-        if k == "computed" and fresh and j and json.loads(j).get("$calls"):
+        if k == "computed" and fresh and j and isinstance(json.loads(j).get("$calls"), list):
             m.write_json(os.path.join(root, "calls.json"), json.loads(j)["$calls"])
         if k == "computed" or j == st["meta"][k]["j"]:
             continue
@@ -99,16 +129,12 @@ def pull(m, root, files, slug):
             print("note: %s changed in both places; kept the folder's. Compare before sending." % k)
             continue
         if k == "schema":
-            errs = m.validate_schema(json.loads(j))
-            if errs:
-                raise m.CrmError("the page's schema has problems:\n  - " + "\n  - ".join(errs))
             m.write_json(os.path.join(root, "crm.json"), json.loads(j))
         elif k == "playbook":
             with open(os.path.join(root, "CRM.md"), "w", encoding="utf-8") as f:
                 f.write(j)
         else:
             for n, body in json.loads(j).items():
-                n = os.path.basename(n)
                 with open(os.path.join(root, k, n), "w", encoding="utf-8") as f:
                     f.write(body)
         st["meta"][k]["j"] = _meta(root, k)

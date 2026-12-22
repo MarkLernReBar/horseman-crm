@@ -42,6 +42,57 @@
   }
 
   // ---- replay
+  // Is this log entry one we could have written? The same rules as sound() in scripts/crm.py.
+  const STAMP = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?Z$/,
+    DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
+  const realDay = (s) => DAY.test(s) && s.slice(0, 4) > '0001' && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s,
+    realTime = (s) => STAMP.test(s) && realDay(s.slice(0, 10))
+  // The value as this kind of field holds it, or null if it can't be one. The same as fit() in scripts/crm.py.
+  function fit(d, v) {
+    const ty = d.type
+    const one = (x) => {
+      const num = typeof x === 'number' && Math.abs(x) <= 1e15
+      if (ty === 'number' || ty === 'money') return num ? x : typeof x === 'string' && /^-?\d{1,15}(\.\d{1,6})?$/.test(x) ? Number(x) : null
+      if (ty === 'bool') return typeof x === 'boolean' ? x : null
+      if (ty === 'date' || ty === 'datetime') return typeof x === 'string' && (realDay(x) || (ty === 'datetime' && realTime(x))) ? x : null
+      if (typeof x === 'string') return x || null
+      return num && (ty === 'text' || ty === 'phone') ? String(x) : null
+    }
+    if (ty === 'formula') return null
+    if (Array.isArray(v)) {
+      const xs = v.map(one)
+      return !xs.length || xs.includes(null) || (xs.length > 1 && !d.many) ? null : d.many ? xs : xs[0]
+    }
+    const x = one(v)
+    return x === null ? null : d.many ? [x] : x
+  }
+  function sound(e) {
+    const str = (v) => typeof v === 'string',
+      len = (v) => [...v].length,
+      text = (v) => str(v) && v.length > 0 && len(v) <= 200,
+      obj = (v) => v != null && typeof v === 'object' && !Array.isArray(v),
+      one = (v) => v == null || str(v) || typeof v === 'boolean' || (typeof v === 'number' && isFinite(v)),
+      val = (v) => one(v) || (Array.isArray(v) && v.every(one)),
+      vals = (k) => e[k] == null || (obj(e[k]) && Object.values(e[k]).every(val)),
+      ids = (k) => e[k] == null || (Array.isArray(e[k]) && e[k].every(text)),
+      maybe = (k) => e[k] == null || str(e[k])
+    if (!obj(e) || !str(e.t) || !realTime(e.t) || !text(e.w) || !text(e.tx) || !text(e.op) || !Number.isSafeInteger(e.n) || e.n < 0 || !maybe('src')) return false
+    if (e.at != null && !(str(e.at) && (realTime(e.at) || realDay(e.at)))) return false
+    if (['put', 'act', 'task', 'del', 'res', 'merge'].includes(e.op) && !text(e.id)) return false
+    if (e.op === 'put') return maybe('o') && vals('set') && vals('add') && vals('rm') && ids('ext') && (e.ext || []).every((x) => x.includes(':'))
+    if (e.op === 'act') return str(e.kind) && str(e.text) && ids('on')
+    if (e.op === 'task') {
+      if (!vals('set') || !ids('on')) return false
+      const s = e.set || {},
+        keys = ['title', 'due', 'owner', 'done']
+      return Object.keys(s).every((k) => keys.includes(k) && (str(s[k]) || (k !== 'title' && s[k] === null))) && (!s.due || realDay(s.due)) && (!s.done || realDay(s.done) || realTime(s.done))
+    }
+    if (e.op === 'merge') return text(e.from) && e.from !== e.id
+    if (e.op === 'undo') return text(e.target)
+    if (e.op === 'purge') return e.ids != null && ids('ids')
+    if (e.op === 'ran') return e.txs != null && ids('txs')
+    return e.op !== 'sync' || text(e.system)
+  }
   function replay(schema, events) {
     const s = Object.assign(prep(schema), {
       recs: {},
@@ -56,8 +107,9 @@
     const seen = new Set(),
       purged = new Set()
     const evs = events.filter((e) => {
+      if (!sound(e)) return false
       const k = e.tx + '#' + e.n
-      if (!e.t || !e.op || seen.has(k)) return false
+      if (seen.has(k)) return false
       seen.add(k)
       return true
     })
@@ -117,10 +169,11 @@
         t = s.tasks[e.id] = { id: e.id, title: '', due: null, owner: null, done: null, on: [], created: at, deleted: false }
       }
       Object.assign(t, e.set || {})
-      if ('on' in e) t.on = list(e.on)
+      if (e.on != null) t.on = list(e.on)
     } else if (e.op === 'del' || e.op === 'res') {
       for (const m of [s.recs, s.acts, s.tasks]) if (m[e.id]) m[e.id].deleted = e.op === 'del'
     } else if (e.op === 'merge') {
+      if (final(s, e.id) === e.from) return
       s.redirect[e.from] = e.id
       if (s.recs[e.from]) s.recs[e.from].deleted = true
     }
@@ -129,12 +182,18 @@
     const ok = (i) => s.recs[i] && !s.recs[i].deleted,
       fix = (v) => uniq(list(v).map((i) => final(s, i))).filter(ok)
     for (const r of Object.values(s.recs))
-      for (const [f, d] of Object.entries((s.objects[r.o] || { fields: {} }).fields))
+      for (const [f, d] of Object.entries((s.objects[r.o] || { fields: {} }).fields)) {
+        if (f in r.f) {
+          const v = fit(d, r.f[f])
+          if (v === null) delete r.f[f]
+          else r.f[f] = v
+        }
         if (d.type === 'link' && f in r.f) {
-          const v = fix(r.f[f])
+          const v = fix(r.f[f]).filter((x) => list(d.to).includes(s.recs[x].o))
           if (!v.length) delete r.f[f]
           else r.f[f] = d.many ? v : v[0]
         }
+      }
     for (const x of Object.values(s.acts).concat(Object.values(s.tasks))) x.on = fix(x.on)
   }
 
@@ -144,23 +203,25 @@
     const r = s.recs[i]
     return !r ? '?' : String(r.f[(s.objects[r.o] || {}).title] || i)
   }
-  function today(s) {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: s.schema.timezone || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date())
+  const zones = {}
+  // the calendar in the CRM's own time zone, or this device's if that zone is unknown here
+  function calendar(s) {
+    const z = String(s.schema.timezone || '')
+    if (!zones[z]) {
+      const o = { year: 'numeric', month: '2-digit', day: '2-digit' }
+      try {
+        zones[z] = new Intl.DateTimeFormat('en-CA', z ? { ...o, timeZone: z } : o)
+      } catch (e) {
+        zones[z] = new Intl.DateTimeFormat('en-CA', o)
+      }
+    }
+    return zones[z]
   }
+  const today = (s) => calendar(s).format(new Date())
   function localDay(s, ts) {
     if (!ts) return null
     if (ts.length === 10) return ts
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: s.schema.timezone || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date(ts.replace(/(\.\d{3})\d+Z$/, '$1Z')))
+    return calendar(s).format(new Date(ts.replace(/(\.\d{3})\d+Z$/, '$1Z')))
   }
   const plus = (d, n) => {
     const x = new Date(d + 'T12:00:00Z')
@@ -591,6 +652,7 @@
     stageDef,
     today,
     localDay,
+    zone: (s) => calendar(s).resolvedOptions().timeZone,
     days,
     plus,
     Stop,

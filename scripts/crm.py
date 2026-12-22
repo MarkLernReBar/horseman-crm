@@ -13,8 +13,8 @@ needs it, into an in-memory SQLite database that is thrown away on exit.
 
 Standard library only. No network access. Python 3.8+.
 """
-import argparse, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time
-from datetime import date, datetime, timedelta, timezone
+import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time
+from datetime import date, datetime, timedelta, timezone, tzinfo
 
 VERSION = "0.4.1"
 FORMAT = "horseman/1"
@@ -98,9 +98,203 @@ def folder_lock(root):
             f.close()
 
 
+# ---------------------------------------------------------------- the log
+
+STAMP = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?Z\Z")
+DAY = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\Z")
+
+
+class Local(tzinfo):
+    """This computer's time zone, summer time included. datetime.astimezone() alone gives today's offset for every date."""
+    def utcoffset(self, dt):
+        t = time.localtime(time.mktime((dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, 0, 0, -1)))
+        return timedelta(seconds=t.tm_gmtoff)
+
+    def dst(self, dt):
+        return timedelta(0)
+
+    def fromutc(self, dt):
+        try:
+            t = time.localtime(calendar.timegm(dt.timetuple()))
+            return dt + timedelta(seconds=t.tm_gmtoff)
+        except (OverflowError, ValueError, OSError):
+            return dt
+
+
+def zone(name):
+    """The named zone; None if there is no such zone; this computer's if it has no list of zones (some Windows)."""
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo("America/New_York")
+    except Exception:
+        return Local()
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return None
+
+
+PLAIN = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,6})?\Z")
+
+
+def real_day(s):
+    try:
+        return bool(DAY.match(s)) and s[:4] > "0001" and bool(date.fromisoformat(s))
+    except ValueError:
+        return False
+
+
+def real_time(s):
+    return bool(STAMP.match(s)) and real_day(s[:10])
+
+
+def fit(d, v):
+    """The value as this kind of field holds it, or None if it can't be one. A field's kind can change after
+    values were written, and other programs write here, so this is asked of every value on the way in."""
+    ty = d["type"]
+
+    def one(x):
+        num = isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) <= 1e15
+        if ty in ("number", "money"):
+            if num:
+                return int(x) if x == int(x) else x
+            return (float(x) if "." in x else int(x)) if isinstance(x, str) and PLAIN.match(x) else None
+        if ty == "bool":
+            return x if isinstance(x, bool) else None
+        if ty in ("date", "datetime"):
+            return x if isinstance(x, str) and (real_day(x) or (ty == "datetime" and real_time(x))) else None
+        if isinstance(x, str):
+            return x or None
+        return str(int(x) if x == int(x) else x) if num and ty in ("text", "phone") else None
+    if ty == "formula":
+        return None
+    if isinstance(v, list):
+        xs = [one(x) for x in v]
+        return None if None in xs or not xs or (len(xs) > 1 and not d.get("many")) else xs if d.get("many") else xs[0]
+    x = one(v)
+    return None if x is None else [x] if d.get("many") else x
+
+
+def sound(e):
+    """Is this log entry one we could have written? Other people and other programs write here too, and one bad
+    entry must never take the rest down with it. app/core.js has the same rules."""
+    text = lambda v, n=200: isinstance(v, str) and 0 < len(v) <= n
+    one = lambda v: v is None or isinstance(v, (str, bool, int)) or (isinstance(v, float) and v == v and abs(v) != float("inf"))
+    val = lambda v: one(v) or (isinstance(v, list) and all(one(x) for x in v))
+    vals = lambda k: e.get(k) is None or (isinstance(e[k], dict) and all(val(v) for v in e[k].values()))
+    ids = lambda k: e.get(k) is None or (isinstance(e[k], list) and all(text(x) for x in e[k]))
+    maybe = lambda k: e.get(k) is None or isinstance(e[k], str)
+    if not (isinstance(e, dict) and isinstance(e.get("t"), str) and real_time(e["t"]) and text(e.get("w")) and text(e.get("tx")) and text(e.get("op"))
+            and isinstance(e.get("n"), int) and not isinstance(e["n"], bool) and 0 <= e["n"] < 2 ** 53 and maybe("src")):
+        return False
+    if e.get("at") is not None and not (isinstance(e["at"], str) and (real_time(e["at"]) or real_day(e["at"]))):
+        return False
+    op = e["op"]
+    if op in ("put", "act", "task", "del", "res", "merge") and not text(e.get("id")):
+        return False
+    if op == "put":
+        return maybe("o") and vals("set") and vals("add") and vals("rm") and ids("ext") and all(":" in x for x in e.get("ext") or [])
+    if op == "act":
+        return isinstance(e.get("kind"), str) and isinstance(e.get("text"), str) and ids("on")
+    if op == "task":
+        s = e.get("set") or {}
+        return vals("set") and ids("on") and all(isinstance(s[k], str) or (k != "title" and s[k] is None) for k in ("title", "due", "owner", "done") if k in s) \
+            and (not s.get("due") or real_day(s["due"])) and (not s.get("done") or real_day(s["done"]) or real_time(s["done"])) and set(s) <= {"title", "due", "owner", "done"}
+    if op == "merge":
+        return text(e.get("from")) and e["from"] != e["id"]
+    if op == "undo":
+        return text(e.get("target"))
+    if op == "purge":
+        return e.get("ids") is not None and ids("ids")
+    if op == "ran":
+        return e.get("txs") is not None and ids("txs")
+    return op != "sync" or text(e.get("system"))
+
+
 # ---------------------------------------------------------------- schema
 
+def _word(v):
+    return isinstance(v, str)
+
+
+def _words(v):
+    return isinstance(v, str) or isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _count(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 36500
+
+
+def _any(v):
+    return True
+
+
+# every setting the design file can hold: what it must be, in words and as a test
+WORD, WORDS, LIST, YES, DAYS, OBJ, ANY = (("text", _word), ("a word or a list of words", _words), ("a list of words", lambda v: isinstance(v, list) and _words(v)),
+    ("true or false", lambda v: isinstance(v, bool)), ("a number of days", _count), ("an object", lambda v: isinstance(v, dict)), ("", _any))
+SETTINGS = {
+    "the schema": {"format": WORD, "name": WORD, "currency": WORD, "timezone": WORD, "phone_prefix": WORD, "date_order": ('"mdy" or "dmy"', lambda v: v in ("mdy", "dmy")),
+                   "people": ANY, "activity_kinds": LIST, "rules": ANY, "systems": OBJ, "objects": ANY, "means": WORD},
+    "object": {"means": WORD, "title": WORD, "value": WORD, "stale_days": DAYS, "allow_same_name": YES, "was": WORDS, "fields": ANY},
+    "field": {"type": WORD, "means": WORD, "many": YES, "unique": YES, "required": YES, "default": ANY, "was": WORDS, "from": WORD, "deadline": YES,
+              "options": ANY, "to": WORDS, "sql": WORD, "as": ('"money"', lambda v: v == "money")},
+    "option": {"name": WORD, "means": WORD, "kind": WORD, "p": ("a chance from 0 to 1", lambda v: _count(v) and v <= 1), "needs": WORDS, "stale_days": DAYS, "on_enter": OBJ, "was": WORDS},
+    "on_enter": {"task": WORD, "in_days": DAYS, "owner": WORD},
+    "person": {"id": WORD, "name": WORD, "email": WORDS},
+    "rule": {"name": WORD, "when": OBJ, "if": OBJ, "then": ANY, "means": WORD},
+    "when": {"object": WORD, "created": YES, "enters": WORD, "changed": WORD, "logged": ANY, "date": WORD, "days_before": DAYS, "days_after": DAYS, "quiet_days": DAYS},
+    "then": {"task": WORD, "in_days": DAYS, "owner": WORD, "set": OBJ, "add": OBJ}}
+
+
+def shape(kind, where, x):
+    """Settings of the wrong kind, and likely typos. Unknown settings that look like nothing known are left alone: they may be notes."""
+    if not isinstance(x, dict):
+        return []
+    e, known = [], SETTINGS[kind]
+    for k, v in x.items():
+        if k not in known:
+            m = difflib.get_close_matches(k, known, 1, 0.8)
+            if m and m[0] not in x:
+                e.append('%s: no setting called "%s". Did you mean "%s"?' % (where, k, m[0]))
+        elif v is None and k != "default":
+            e.append('%s: "%s" is empty; give it a value or leave it out' % (where, k))
+        elif not known[k][1](v):
+            e.append('%s: "%s" must be %s' % (where, k, known[k][0]))
+    return e
+
+
+def _shapes(s):
+    e = shape("the schema", "the schema", s)
+    for p in as_list(s.get("people")):
+        e += shape("person", "people", p)
+    objs = s.get("objects")
+    for on, o in objs.items() if isinstance(objs, dict) else ():
+        e += shape("object", "object '%s'" % on, o)
+        fs = o.get("fields") if isinstance(o, dict) else None
+        for fn, d in fs.items() if isinstance(fs, dict) else ():
+            w = "%s.%s" % (on, fn)
+            e += shape("field", w, d)
+            for x in as_list(d.get("options")) if isinstance(d, dict) else ():
+                if isinstance(x, dict):
+                    e += shape("option", "%s option '%s'" % (w, x.get("name")), x)
+                    e += shape("on_enter", "%s option '%s' on_enter" % (w, x.get("name")), x.get("on_enter"))
+    for r in as_list(s.get("rules")):
+        if isinstance(r, dict):
+            w = "rule '%s'" % r.get("name")
+            e += shape("rule", w, r) + shape("when", w + " when", r.get("when"))
+            for a in as_list(r.get("then")):
+                e += shape("then", w + " then", a)
+    return e
+
+
 def validate_schema(s):
+    try:
+        return (_shapes(s) if isinstance(s, dict) else []) or _validate_schema(s)
+    except (TypeError, AttributeError, KeyError, ValueError) as x:  # a list where a word belongs, and the like
+        return ["something in it has the wrong shape (%s). Compare it with skills/build/references/schema.md" % x]
+
+
+def _validate_schema(s):
     e = []
     if not isinstance(s, dict):
         return ["the schema must be a JSON object"]
@@ -112,6 +306,8 @@ def validate_schema(s):
     ppl = s.get("people", [])
     if not isinstance(ppl, list) or any(not isinstance(p, dict) or not p.get("id") for p in ppl):
         e.append('"people" must be a list of {"id","name","email"}')
+    if s.get("timezone") is not None and (not isinstance(s["timezone"], str) or not zone(s["timezone"])):
+        e.append("\"timezone\": there is no '%s'; write it like \"America/New_York\"" % s["timezone"])
     prefixes = {}
     for on, o in objs.items():
         if not NAME.match(on):
@@ -260,15 +456,7 @@ class Crm:
             raise CrmError("crm.json has problems:\n  - " + "\n  - ".join(errs))
         self.schema, self.objects = schema, schema["objects"]
         self.people = {p["id"]: p for p in schema.get("people", [])}
-        self.tz = timezone.utc
-        if schema.get("timezone"):
-            try:
-                from zoneinfo import ZoneInfo
-                self.tz = ZoneInfo(schema["timezone"])
-            except Exception:
-                self.tz = datetime.now().astimezone().tzinfo
-        else:
-            self.tz = datetime.now().astimezone().tzinfo
+        self.tz = (zone(schema["timezone"]) if schema.get("timezone") else None) or Local()
         self.who = self._who(who)
         self.obj_was = {old: n for n, o in self.objects.items() for old in as_list(o.get("was"))}
         self.fld_was = {n: {old: f for f, d in o["fields"].items() for old in as_list(d.get("was"))}
@@ -277,7 +465,7 @@ class Crm:
                          for n, o in self.objects.items()}
         self.recs, self.acts, self.tasks, self.changes = {}, {}, {}, []
         self.redirect, self.bad, self.txs, self.purged = {}, [], {}, set()
-        self.uniq, self.titles, self.out, self.last_t = {}, {}, [], ""
+        self.uniq, self.titles, self.out, self.last_t, self.unfit = {}, {}, [], "", {}
         self.live, self.notes = False, []
         self.by_src, self.bulk = None, False
         self.ran = set()
@@ -311,7 +499,7 @@ class Crm:
     def events(self):
         d, seen, evs = os.path.join(self.root, "log"), set(), []
         for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-            if not fn.endswith(".jsonl"):
+            if not fn.endswith(".jsonl") or fn.startswith(".") or not os.path.isfile(os.path.join(d, fn)):
                 continue
             with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as f:
                 for i, line in enumerate(f, 1):
@@ -320,9 +508,10 @@ class Crm:
                         continue
                     try:
                         ev = json.loads(line)
+                        if not sound(ev):
+                            raise ValueError
                         key = (ev["tx"], ev["n"])
-                        ev["t"], ev["op"], ev["w"]
-                    except (ValueError, KeyError, TypeError):
+                    except (ValueError, RecursionError):
                         self.bad.append("%s line %d" % (fn, i))
                         continue
                     if key not in seen:  # the same line in a sync tool's conflict copy counts once
@@ -368,8 +557,14 @@ class Crm:
             return [x for x in dict.fromkeys(self._final(i) for i in as_list(v)) if ok(x)]
         for r in self.recs.values():
             for fn, d in self.objects.get(r["o"], {"fields": {}})["fields"].items():
+                if fn in r["f"]:
+                    v = fit(d, r["f"][fn])
+                    if v is None:
+                        self.unfit[r["id"], fn] = r["f"].pop(fn)
+                    else:
+                        r["f"][fn] = v
                 if d["type"] == "link" and fn in r["f"]:
-                    v = fix(r["f"][fn])
+                    v = [x for x in fix(r["f"][fn]) if self.recs[x]["o"] in as_list(d.get("to"))]
                     if d.get("many") and v:
                         r["f"][fn] = v
                     elif v:
@@ -426,7 +621,7 @@ class Crm:
             t = self.tasks.setdefault(ev["id"], {"id": ev["id"], "title": "", "due": None, "owner": None, "done": None,
                                                  "on": [], "created": at, "deleted": False, "src": ev.get("src")})
             t.update(ev.get("set") or {})
-            if "on" in ev:
+            if ev.get("on") is not None:
                 t["on"] = list(ev["on"])
         elif op in ("del", "res"):
             for tab in (self.recs, self.acts, self.tasks):
@@ -439,6 +634,8 @@ class Crm:
         elif op == "sync":
             self.syncs[ev["system"]] = {"at": ev["t"], "cursor": ev.get("cursor"), "note": ev.get("note"), "by": ev["w"]}
         elif op == "merge":
+            if self._final(ev["id"]) == ev["from"]:  # two merges in opposite directions: the first stands
+                return
             self.redirect[ev["from"]] = ev["id"]
             if ev["from"] in self.recs:
                 self.recs[ev["from"]]["deleted"] = True
@@ -473,18 +670,28 @@ class Crm:
         return datetime.now(self.tz).date()
 
     def parse_date(self, v):
+        try:
+            return self._parse_date(v)
+        except ValueError as x:
+            raise ValueError(str(x) if "'" in str(x) else "'%s' is not a real date" % v)
+
+    def _parse_date(self, v):
         s = str(v).strip().lower()
         if s in ("today", "tomorrow", "yesterday"):
             return (self.today() + timedelta({"today": 0, "tomorrow": 1, "yesterday": -1}[s])).isoformat()
         m = re.match(r"^([+-]\d+)\s*(d|w|m)?$", s)
         if m:
-            return (self.today() + timedelta(int(m[1]) * {"d": 1, "w": 7, "m": 30, None: 1}[m[2]])).isoformat()
+            try:
+                return (self.today() + timedelta(int(m[1]) * {"d": 1, "w": 7, "m": 30, None: 1}[m[2]])).isoformat()
+            except OverflowError:
+                raise ValueError("'%s' is too far away" % v)
         m = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[t ].*)?$", s)
         if m:
             return date(int(m[1]), int(m[2]), int(m[3])).isoformat()
-        m = re.match(r"^(\d{1,2})[/.](\d{1,2})[/.](\d{4})(?:[t, ].*)?$", s)
+        m = re.match(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:[t, ].*)?$", s)
         if m:
             a, b, y = int(m[1]), int(m[2]), int(m[3])
+            y += 0 if y > 99 else 2000 if y < 70 else 1900
             order = self.schema.get("date_order")
             if order not in ("mdy", "dmy"):
                 if a > 12:
@@ -494,9 +701,11 @@ class Crm:
                 else:
                     raise ValueError("'%s' could be two dates; write YYYY-MM-DD, or set \"date_order\" to mdy or dmy" % v)
             return (date(y, a, b) if order == "mdy" else date(y, b, a)).isoformat()
-        for f in ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y"):
+        s = re.sub(r"^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?,?\s+", "", re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", s))
+        s = re.sub(r"(\d{4})[, ]+(at )?\d{1,2}:\d{2}.*$", r"\1", s).replace(".", "")
+        for f in ("%b %d, %Y", "%B %d, %Y", "%b %d %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y", "%d-%b-%Y", "%d-%b-%y"):
             try:
-                return datetime.strptime(str(v).strip(), f).date().isoformat()
+                return datetime.strptime(s, f).date().isoformat()
             except ValueError:
                 pass
         raise ValueError("'%s' is not a date I can read; write YYYY-MM-DD" % v)
@@ -506,11 +715,21 @@ class Crm:
         s = str(v).strip()
         if s.lower() == "now":
             return utc(datetime.now(timezone.utc))
-        if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", s):
+        if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?!.*[ap]\.?m)", s, re.I):
             s2 = s.replace(" ", "T", 1).replace("Z", "+00:00")
             s2 = re.sub(r"\.(\d+)", lambda m: "." + (m[1] + "000000")[:6], s2)
-            dt = datetime.fromisoformat(s2)
+            s2 = re.sub(r"\s+(?=[+-]\d\d:?\d\d$)", "", s2)
+            s2 = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", s2)  # Python before 3.11 needs the colon
+            try:
+                dt = datetime.fromisoformat(s2)
+            except ValueError:
+                raise ValueError("'%s' is not a time I can read; write 2027-03-04 14:30" % v)
             return utc(dt if dt.tzinfo else dt.replace(tzinfo=self.tz))
+        m = re.match(r"^(.*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2})(?:,| at)?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$", s, re.I)
+        if m and int(m[2]) < 24 and int(m[3]) < 60:
+            h = int(m[2]) % 12 + (12 if m[4].lower() == "p" else 0) if m[4] else int(m[2])
+            d = date.fromisoformat(self.parse_date(m[1]))
+            return utc(datetime(d.year, d.month, d.day, h, int(m[3]), tzinfo=self.tz))
         return self.parse_date(s)
 
     def coerce_one(self, d, v):
@@ -532,10 +751,12 @@ class Crm:
                         if c != base:
                             raise ValueError("'%s' is in %s but this CRM keeps %s; convert it first" % (v, c, base))
                     s = re.sub(r"[€£¥₹$]|\b(USD|EUR|GBP|JPY|INR|CAD|AUD|CHF)\b", "", s, flags=re.I)
-                s = s.replace(" ", "").replace("'", "")
+                s = re.sub(r"[\s\xa0\u202f']", "", s).replace("\u2212", "-")
+                neg = re.match(r"^\((.+)\)$", s) or re.match(r"^([\d.,]+)-$", s)  # accountants' minus
+                s = "-" + neg[1] if neg else s
                 m = re.match(r"^(.*?)(k|m|mm|bn|b|%)?$", s, re.I)
                 body, suf = m[1], (m[2] or "").lower()
-                if re.match(r"^-?\d{1,3}(\.\d{3})+,\d+$", body) or re.match(r"^-?\d+,\d{1,2}$", body):
+                if re.match(r"^-?\d{1,3}(\.\d{3})+,\d+$", body) or re.match(r"^-?\d+,\d{1,2}$", body) or re.match(r"^-?\d{1,3}(\.\d{3}){2,}$", body):
                     body = body.replace(".", "").replace(",", ".")
                 try:
                     n = float(body.replace(",", "")) * {"k": 1e3, "m": 1e6, "mm": 1e6, "bn": 1e9, "b": 1e9}.get(suf, 1)
@@ -725,6 +946,9 @@ class Crm:
             self.t = t
         ev = {"t": self.t, "w": self.who, "tx": self.tx, "n": len(self.out), "op": op}
         ev.update({k: v for k, v in kw.items() if v is not None})
+        now = utc(datetime.now(timezone.utc))
+        if self.t[:13] > now[:13] and "at" not in ev:  # someone's clock ran ahead: keep the order, but say when it really was
+            ev["at"] = now
         self.out.append(ev)
         self._db = None
         if op not in ("undo", "purge", "schema"):
@@ -876,7 +1100,7 @@ class Crm:
     def run(self, ops, quiet=False):
         """The single write path. Every change in the CRM goes through here."""
         names, res = {}, []
-        self.bulk = len(ops) > 50
+        self.bulk = self.bulk or len(ops) > 50
 
         def ref(x, only=None):
             x = str(x)
@@ -903,6 +1127,19 @@ class Crm:
             res.append(r)
         return res
 
+    def by_src_list(self, src):
+        if self.by_src is None:
+            self.by_src = {}
+            for a in self.acts.values():
+                self.by_src.setdefault(a["src"], []).append(a)
+        return self.by_src.get(src, [])
+
+    def when(self, v):
+        try:
+            return self.parse_when(v)
+        except ValueError as x:
+            raise CrmError(str(x))
+
     KEYS = {"add": {"object", "set", "create_links", "on_match", "ext"}, "set": {"ref", "set", "create_links", "ext"},
             "log": {"kind", "text", "on"}, "task": {"title", "due", "owner", "on"},
             "done": {"ref"}, "reopen": {"ref"}, "edit_task": {"ref", "title", "due", "owner", "on"},
@@ -910,7 +1147,7 @@ class Crm:
 
     def _run_one(self, op, ref, sub):
         do, src, force = op["do"], op.get("source"), op.get("force")
-        if do not in self.KEYS:
+        if not isinstance(do, str) or do not in self.KEYS:
             raise CrmError("unknown operation '%s'.%s It can be: %s" % (do, close(do, self.KEYS), ", ".join(self.KEYS)))
         extra = set(op) - self.KEYS[do] - {"do", "source", "force", "as", "at", "_past", "_rule"}
         if extra:
@@ -1054,18 +1291,14 @@ class Crm:
             if not on:
                 raise CrmError('an activity needs "on": who or what it was about')
             if src and not force:
-                if self.by_src is None:
-                    self.by_src = {}
-                    for a in self.acts.values():
-                        self.by_src.setdefault(a["src"], []).append(a)
-                same = [a for a in self.by_src.get(src, []) if a["kind"] == k and not a["deleted"] and set(on) & set(a["on"])]
+                same = [a for a in self.by_src_list(src) if a["kind"] == k and not a["deleted"] and set(on) & set(a["on"])]
                 if same:
                     return same[0]["id"], "already logged"
             i = new_id("act")
             self.emit("act", id=i, kind=k, text=str(op["text"]).strip(), on=list(dict.fromkeys(on)), src=src, at=at)
             if self.by_src is not None:
                 self.by_src.setdefault(src, []).append(self.acts[i])
-            for x in dict.fromkeys(on):
+            for x in dict.fromkeys(on) if not op.get("_past") else []:
                 self._fire(op, x, "logged", k)
             near = []
             for x in self.recs.values() if not self.bulk else []:
@@ -1299,7 +1532,7 @@ class Crm:
         since = self.stage_since()
 
         def cell(v):
-            return json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else int(v) if isinstance(v, bool) else v
+            return json.dumps(v, ensure_ascii=False) if isinstance(v, (list, dict)) else int(v) if isinstance(v, bool) else str(v) if isinstance(v, int) and abs(v) >= 2 ** 63 else v
         rows = {n: [] for n in self.objects}
         recs, links = [], []
         for i, r in self.recs.items():
@@ -1334,7 +1567,7 @@ class Crm:
                       [(a, b, i, f, cell(o), cell(n), tx, s) for a, b, i, f, o, n, tx, s in self.changes])
         c.executemany("INSERT INTO external VALUES(?,?,?)", [(i,) + tuple(x.split(":", 1)) for i, r in self.recs.items()
                                                              if not r["deleted"] and r["o"] in self.objects for x in r["ext"]])
-        c.executemany("INSERT INTO syncs VALUES(?,?,?,?)", [(k, v["at"], v["cursor"], v["note"]) for k, v in self.syncs.items()])
+        c.executemany("INSERT INTO syncs VALUES(?,?,?,?)", [(k, v["at"], cell(v["cursor"]), cell(v["note"])) for k, v in self.syncs.items()])
         c.commit()
         self._db, self.formula_errors = c, []
         for n, o in self.objects.items():
@@ -1352,17 +1585,22 @@ class Crm:
         c = self.db()
         ok = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, "SQLITE_RECURSIVE", 33)}
         c.set_authorizer(lambda a, *x: sqlite3.SQLITE_OK if a in ok and "load_extension" not in x else sqlite3.SQLITE_DENY)
+        end = time.monotonic() + 30
+        c.set_progress_handler(lambda: time.monotonic() > end, 100000)
         try:
             cur = c.execute(sql, params or {})
             rows = cur.fetchmany(limit + 1)
             return [d[0] for d in cur.description or []], [tuple(r) for r in rows[:limit]], len(rows) > limit
         except (sqlite3.Error, sqlite3.Warning) as x:
             m = str(x)
+            if "interrupted" in m:
+                raise CrmError("that query ran for 30 seconds without finishing, so it was stopped; narrow it down")
             if "not authorized" in m or "prohibited" in m:
                 raise CrmError("only SELECT queries run here; changes go through add, set, log and batch")
             raise CrmError("SQL: %s. Run 'schema show' for tables and columns." % m)
         finally:
             c.set_authorizer(None)
+            c.set_progress_handler(None, 0)
 
     # ---- time
 
@@ -1482,7 +1720,7 @@ def write_json(path, obj):
 def install_self(root):
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.abspath(root) != here:
-        for f in ("crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_look.css"):
+        for f in ("crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_look.css"):
             shutil.copyfile(os.path.join(here, f), os.path.join(root, f))
 
 
@@ -1657,7 +1895,8 @@ def cmd_schema(a, c):
     else:
         with open(a.file, encoding="utf-8-sig") as f:
             new = json.load(f)
-    new["format"] = FORMAT
+    if isinstance(new, dict):
+        new["format"] = FORMAT
     errs = validate_schema(new)
     if errs:
         raise CrmError("the new schema has problems:\n  - " + "\n  - ".join(errs))
@@ -1709,6 +1948,8 @@ def do_write(c, ops, dry=False):
 def cmd_get(a, c):
     i = c.one(a.ref)
     r = c.recs[i]
+    if r["o"] not in c.objects:
+        raise CrmError("%s is a '%s', and the design no longer has that object" % (i, r["o"]))
     fs = c.objects[r["o"]]["fields"]
     inc = {}
     for x in c.recs.values():
@@ -1887,7 +2128,7 @@ def cmd_pipeline(a, c):
         since, spent = c.stage_since(), {}
         live, prev = {r["id"] for r in rs}, {}
         for at, _, i, f, old, new, _, _ in c.changes:
-            if f == sf and i in live:
+            if f == sf and i in live and not isinstance(new, list):
                 if i in prev and prev[i][0] == old:
                     spent.setdefault(old, []).append((c.local_day(at) - c.local_day(prev[i][1])).days)
                 prev[i] = (new, at)
@@ -1938,6 +2179,16 @@ def cmd_check(a, c):
         k = c.stage_kind(r)
         for f, d in o["fields"].items():
             v = r["f"].get(f)
+            if (i, f) in c.unfit:
+                try:
+                    if isinstance(c.unfit[i, f], list) and not d.get("many"):
+                        raise ValueError("holds several values")
+                    for x in as_list(c.unfit[i, f]):
+                        c.coerce_one(d, x)
+                    raise ValueError("'%s' was written before this was a %s field; set it again" % (c.unfit[i, f], d["type"]))
+                except ValueError as e:
+                    add("doesn't fit", "%s '%s' %s: %s" % (r["o"], c.title(i), f, e), i)
+                continue
             if v is None:
                 if d.get("required") and k != "lost":
                     add("missing", "%s '%s' has no %s" % (r["o"], c.title(i), f), i)
@@ -1971,12 +2222,23 @@ def cmd_check(a, c):
         if ids and not c.objects[o].get("allow_same_name"):
             if len(ids) > 1:
                 add("possible duplicate", "%s: %s" % (o, "; ".join("%s (%s)" % (c.title(i), i) for i in ids[:6])), ids[0])
-            blocks.setdefault((o, t[:4]), []).append((t, ids[0]))
-    for (o, _), b in blocks.items():
-        for x in range(len(b)) if len(b) <= 300 else []:
+            # names that differ by a number ("Unit 12", "Unit 13") are different things
+            n = "".join(re.findall(r"\d+", t))
+            for k in ("a" + t[:4], "z" + t[-4:]):  # alike at the start, or at the end: "Jonson Roofing", "Johnson Roofing"
+                blocks.setdefault((o, k, n), []).append((t, ids[0]))
+    for (o, k, n), b in list(blocks.items()):
+        if len(b) > 200:
+            del blocks[(o, k, n)]
+            for t, i in b:
+                blocks.setdefault((o, "a" + t[:9] if k[0] == "a" else "z" + t[-9:], n, ""), []).append((t, i))
+    pairs = set()
+    for (o, *_), b in blocks.items():
+        for x in range(len(b)) if len(b) <= 400 else []:
+            m = difflib.SequenceMatcher(None, "", b[x][0])
             for y in range(x + 1, len(b)):
-                m = difflib.SequenceMatcher(None, b[x][0], b[y][0])
-                if m.real_quick_ratio() > .9 and m.quick_ratio() > .9 and m.ratio() > .9:
+                m.set_seq1(b[y][0])
+                if m.real_quick_ratio() > .9 and m.quick_ratio() > .9 and m.ratio() > .9 and (b[x][1], b[y][1]) not in pairs:
+                    pairs.add((b[x][1], b[y][1]))
                     add("possible duplicate", "%s: %s (%s); %s (%s)" % (o, c.title(b[x][1]), b[x][1], c.title(b[y][1]), b[y][1]), b[x][1])
     if a.json:
         return dump(P)
@@ -2006,7 +2268,7 @@ def tx_text(c, tx):
         elif op == "task":
             L.append("task '%s'%s" % (c.tasks.get(i, {}).get("title") or (e.get("set") or {}).get("title"), " done" if (e.get("set") or {}).get("done") else ""))
         else:
-            L.append({"del": "delete ", "res": "restore ", "merge": "merge into ", "undo": "undo ", "purge": "purge", "schema": "schema change", "sync": "pulled from " + str(e.get("system")), "ran": "rules caught up"}[op] +
+            L.append({"del": "delete ", "res": "restore ", "merge": "merge into ", "undo": "undo ", "purge": "purge", "schema": "schema change", "sync": "pulled from " + str(e.get("system")), "ran": "rules caught up"}.get(op, op + " ") +
                      (e.get("target") or (n if i else "")))
     return L
 
@@ -2086,7 +2348,7 @@ def cmd_learn(a, c):
         if sf:
             reached = {}
             for at, _, i, f, _, new, _, _ in c.changes:
-                if f == sf and new and i in c.recs and c.recs[i]["o"] == n and not c.recs[i]["deleted"]:
+                if f == sf and isinstance(new, str) and i in c.recs and c.recs[i]["o"] == n and not c.recs[i]["deleted"]:
                     reached.setdefault(new, set()).add(i)
             touches = {}
             for x in c.acts.values():
@@ -2151,97 +2413,8 @@ def cmd_tick(a, c):
     print("%d rule(s) fired%s" % (n, ", dry run" if a.dry_run else ", saved " + tx if tx else ""))
 
 
-GUESS = {"email": "email|e-mail|email address|work email", "phone": "phone|phone number|mobile|mobile phone number|cell",
-         "domain": "domain|company domain name|website|website url|url", "name": "name|full name|company name|company|account name|deal name|opportunity name",
-         "title": "title|job title|role|position", "amount": "amount|value|deal value|deal amount", "stage": "stage|deal stage|status",
-         "close_date": "close date|expected close|expected close date", "company": "company|company name|associated company|account|account name|organization",
-         "owner": "owner|contact owner|deal owner|company owner|assigned to"}
-
-
-def guess_map(c, o, heads):
-    fs, m = c.objects[o]["fields"], {}
-    key = lambda s: re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
-    for h in heads:
-        for f, d in fs.items():
-            if f in m.values():
-                continue
-            if key(h) in (key(f), key(d.get("label", ""))) or key(h) in [key(x) for x in GUESS.get(f, "").split("|")]:
-                m[h] = f
-                break
-    return m
-
-
 def cmd_import(a, c):
-    o = c.obj(a.object)
-    with open(a.file, encoding="utf-8-sig", errors="replace", newline="") as f:
-        text = f.read()
-    try:
-        dialect = csv.Sniffer().sniff(text[:20000].split("\n")[0], ",;\t|")
-    except csv.Error:
-        dialect = csv.excel
-    rd = csv.DictReader(io.StringIO(text), dialect=dialect)
-    heads = [h for h in rd.fieldnames or [] if h]
-    rows = [r for r in rd if any(isinstance(v, str) and v.strip() for v in r.values())]
-    if not a.map:
-        g = guess_map(c, o, heads)
-        print("%d rows. Nothing imported: this is a look at the file. Write a map and run again with --map." % len(rows))
-        T = []
-        for h in heads:
-            vs = [r[h].strip() for r in rows if r.get(h) and r[h].strip()]
-            dv = list(dict.fromkeys(vs))
-            T.append([h, "%d%%" % round(100 * len(vs) / max(1, len(rows))), len(dv), " | ".join(dv[:8] if len(dv) <= 12 else dv[:3]), g.get(h, "")])
-        print(table(["column", "filled", "distinct", "values", "guess"], T, 90))
-        print("\ndraft map:\n" + json.dumps(g, ensure_ascii=False, indent=1))
-        return
-    with open(a.map, encoding="utf-8-sig") as f:
-        mp = json.load(f)
-    for h in mp:
-        if h not in heads:
-            raise CrmError("the file has no column '%s'.%s" % (h, close(h, heads)))
-    n = {"added": 0, "updated": 0, "exists": 0}
-    bad, src = [], "import:" + os.path.basename(a.file)
-    for k, r in enumerate(rows, 2):
-        vals, at, create, ext = {}, None, a.create_links, []
-        for h, to in mp.items():
-            v = (r.get(h) or "").strip()
-            t = to if isinstance(to, dict) else {"field": to}
-            if v and "values" in t:
-                lv = {str(x).lower(): y for x, y in t["values"].items()}
-                v = lv.get(v.lower(), v)
-            if v in (None, ""):
-                continue
-            if t.get("system"):  # the column holds another system's ids
-                v = ";".join("%s:%s" % (t["system"], x.strip()) for x in v.split(";") if x.strip())
-            if t["field"] == "@at":
-                at = v
-            elif t["field"].startswith("@id:"):
-                ext.append(t["field"][4:] + ":" + v)
-            elif t.get("join") and vals.get(t["field"]):
-                vals[t["field"]] += t["join"] + v
-            elif t["field"] not in vals:
-                vals[t["field"]] = v
-        try:
-            _, what = c.run([{"do": "add", "object": o, "set": vals, "source": src, "at": at, "on_match": a.on_match,
-                              "force": a.force, "create_links": create, "_past": True, "ext": ext}])[0]
-            n[what] += 1
-        except CrmError as x:
-            bad.append((k, str(x)))
-    made = [x for x in c.notes if x.startswith("created ")]
-    miss = [x for x in c.notes if " is missing " in x]
-    print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
-    if made:
-        print("%d linked records created, e.g. %s" % (len(made), made[0][8:]))
-    if miss:
-        print("%d records lack a required field (see check)" % len(miss))
-    why = {}
-    for k, m in bad:
-        why.setdefault(re.sub(r"'[^']*'|\b[a-z_]+_[2-9a-z]{9}\b", "*", m.split("\n")[0]), []).append((k, m))
-    for ps in sorted(why.values(), key=len, reverse=True)[:12]:
-        print("  %d row(s), first is line %d: %s" % (len(ps), ps[0][0], ps[0][1].replace("\n", " ")[:300]))
-    if a.dry_run:
-        return print("dry run: nothing written")
-    tx = c.commit()
-    print("saved %s (one undo reverses the whole import)" % tx if tx else "nothing to save")
+    part("import").cmd_import(a, c, sys.modules[__name__])
 
 
 def cmd_export(a, c):
@@ -2434,7 +2607,8 @@ def main(argv=None):
     cmd("delete", "hide a record, activity or task; restore brings it back", A("ref"))
     cmd("restore", "bring back something deleted", A("ref"))
     cmd("purge", "erase a record and its history for good", A("ref"), A("--confirm", action="store_true"))
-    cmd("import", "import a CSV; without --map, just look at it", A("object"), A("file"), A("--map"), A("--on-match", choices=["error", "skip", "fill", "update"], default="fill"),
+    cmd("import", "import a spreadsheet: CSV, .xlsx or a JSON list; without --map, just look at it", A("object", help="an object, or activities, or tasks"), A("file"), A("--map"), A("--sheet", help="which sheet of an Excel file"),
+        A("--keep-going", action="store_true", help="bring in records with values that can't be read; those go into a note"), A("--on-match", choices=["error", "skip", "fill", "update"], default="fill"),
         A("--create-links", action="store_true"), F, DRY)
     cmd("export", "export an object to CSV, or everything to json or sqlite", A("what"), A("to"))
     cmd("upgrade", "copy this version of crm.py into the CRM folder")

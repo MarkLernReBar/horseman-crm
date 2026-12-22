@@ -484,7 +484,7 @@ class Standalone(Base):
     def test_folder_works_without_the_plugin(self):
         r = subprocess.run([sys.executable, "crm.py", "add", "company", "name=Solo"], cwd=self.d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(set(os.listdir(self.d)) - {".lock"}, {"crm.json", "CRM.md", "AGENTS.md", "crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_look.css", "log", "views", "plays", ".gitattributes", ".gitignore"})
+        self.assertEqual(set(os.listdir(self.d)) - {".lock"}, {"crm.json", "CRM.md", "AGENTS.md", "crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_look.css", "log", "views", "plays", ".gitattributes", ".gitignore"})
 
 
 class Values(unittest.TestCase):
@@ -500,11 +500,177 @@ class Values(unittest.TestCase):
         for ty, i, want in [("money", "1.234,56", 1234.56), ("money", "$1.5M", 1500000), ("number", "12,000", 12000), ("money", "-40", -40),
                             ("phone", "(415) 555-0100", "+14155550100"), ("phone", "1-415-555-0100", "+14155550100"), ("phone", "+44 20 7946 0958 x12", "+442079460958 x12"),
                             ("domain", "HTTPS://www.Foo.co.uk/a?b", "foo.co.uk"), ("url", "foo.com/a", "https://foo.com/a"),
-                            ("email", "Mailto:A@B.io", "a@b.io"), ("bool", "Yes", True), ("date", "Mar 4, 2027", "2027-03-04"), ("date", "25/12/2026", "2026-12-25")]:
+                            ("email", "Mailto:A@B.io", "a@b.io"), ("bool", "Yes", True), ("date", "Mar 4, 2027", "2027-03-04"), ("date", "25/12/2026", "2026-12-25"), ("date", "Friday, December 25th, 2026", "2026-12-25"), ("date", "2026-01-05 10:00 PM", "2026-01-05"),
+                            ("money", "($1,200.50)", -1200.5), ("money", "500-", -500), ("money", "1.200.000", 1200000)]:
             self.assertEqual(self.c.coerce_one({"type": ty}, i), want, i)
         for ty, i in [("money", "abc"), ("money", "nan"), ("email", "nope"), ("phone", "12"), ("url", "javascript:alert(1)"), ("date", "2026-02-31"), ("number", True)]:
             with self.assertRaises(ValueError, msg=i):
                 self.c.coerce_one({"type": ty}, i)
+
+
+class Damage(Base):
+    """What happens when other programs, other people and bad luck get at the files."""
+    def log(self, *evs):
+        with open(os.path.join(self.d, "log", "me.jsonl"), "a", encoding="utf-8") as f:
+            f.write("".join((e if isinstance(e, str) else json.dumps(e)) + "\n" for e in evs))
+
+    def ev(self, i, **k):
+        return dict({"t": "2026-01-05T10:00:00.%06dZ" % i, "w": "me", "tx": "tx_damaged%02d" % i, "n": 0, "op": "put", "id": "company_x%d" % i, "o": "company"}, **k)
+
+    def test_one_bad_entry_never_takes_the_rest_down(self):
+        self.ok("add", "company", "name=Acme")
+        self.log("not json", "[]", "{}", self.ev(1, t="yesterday"), self.ev(2, set=["name"]), self.ev(3, id=None), self.ev(4, n="0"), self.ev(5, set={"name": {"a": 1}}),
+                 self.ev(6, op="act", kind=None, text=5), self.ev(7, op="task", set={"title": "x", "due": "soon"}), self.ev(8, op="merge", **{"from": "company_x8"}), self.ev(9, set={"name": "Good"}))
+        self.assertEqual(sorted(r["name"] for r in self.rows("SELECT name FROM company")), ["Acme", "Good"])
+        self.assertIn("UNREADABLE", self.ok("check").upper())
+        for c in ("brief", "learn", "recent", "tick"):
+            self.ok(c)
+        os.mkdir(os.path.join(self.d, "log", "odd.jsonl"))
+        self.ok("list", "company")
+
+    def test_values_that_do_not_fit_are_reported_not_shown(self):
+        self.log(self.ev(1, o="deal", id="deal_x1", set={"name": "Big", "amount": 1e300, "close_date": "soon", "stage": ["won", "lost"]}),
+                 self.ev(2, set={"name": "Self", "size": 10 ** 30}))
+        self.assertEqual(self.rows("SELECT amount, close_date, stage FROM deal"), [{"amount": None, "close_date": None, "stage": None}])
+        self.assertIn("doesn't fit", self.ok("check").lower())
+        self.ok("pipeline")
+
+    def test_merges_in_a_circle(self):
+        self.log(self.ev(1, set={"name": "A"}), self.ev(2, set={"name": "B"}), self.ev(3, op="merge", id="company_x1", **{"from": "company_x2"}), self.ev(4, op="merge", id="company_x2", **{"from": "company_x1"}))
+        self.assertEqual(self.rows("SELECT count(*) n FROM company"), [{"n": 1}])
+
+    def test_a_clock_that_ran_ahead(self):
+        self.log(self.ev(1, t="2099-01-01T00:00:00.000000Z", set={"name": "Later"}))
+        self.ok("log", "note", "--on", "Later", "said hello")
+        self.ok("set", "Later", "size=7")
+        self.assertEqual(self.rows("SELECT size FROM company"), [{"size": 7}])
+        self.assertTrue(self.rows("SELECT at FROM activities")[0]["at"] < "2098")
+
+    def test_design_mistakes_are_explained(self):
+        for fn, says in [(lambda s: s["objects"]["deal"]["fields"]["amount"].update(requred=True), 'Did you mean "required"'),
+                         (lambda s: s.update(timezone="New York"), "America/New_York"), (lambda s: s["objects"]["deal"].update(stale_days="7"), "number of days"),
+                         (lambda s: s.update(activity_kinds=["note", 5]), "list of words"), (lambda s: s.update(currency=None), "leave it out"),
+                         (lambda s: s["objects"].update(deal=[]), "deal")]:
+            self.assertIn(says, self.edit_schema(fn, code=2))
+        save(self.sf, "[1]")
+        self.assertIn("JSON object", self.no(2, "schema", "apply", self.sf))
+
+    def test_runaway_query_and_far_dates(self):
+        c = crm.Crm(self.d)
+        old, crm.time.monotonic, n = crm.time.monotonic, lambda: next(ticks), 0
+        ticks = iter(range(0, 10 ** 9, 40))
+        try:
+            with self.assertRaises(crm.CrmError) as x:
+                c.select("WITH RECURSIVE a(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM a) SELECT count(*) FROM a")
+        finally:
+            crm.time.monotonic = old
+        self.assertIn("narrow it down", str(x.exception))
+        self.assertIn("too far", self.no(2, "task", "x", "--due", "+99999999d"))
+
+    def test_numbered_names_are_not_duplicates(self):
+        for n in ("Unit 12 Main Street", "Unit 13 Main Street", "Jonson Brothers Roofing", "Johnson Brothers Roofing"):
+            self.ok("add", "company", "name=" + n)
+        out = self.ok("check")
+        self.assertIn("Jonson", out)
+        self.assertNotIn("Unit", out)
+
+    def test_summer_time_on_this_computer(self):
+        env, z = os.environ.get("TZ"), crm.Local()
+        os.environ["TZ"] = "America/New_York"
+        crm.time.tzset()
+        try:
+            u = crm.timezone.utc
+            for t, h in ((crm.datetime(2026, 7, 1, 3, 30, tzinfo=u), 23), (crm.datetime(2026, 1, 1, 3, 30, tzinfo=u), 22)):
+                self.assertEqual(t.astimezone(z).hour, h)
+            self.assertEqual(crm.datetime(2026, 7, 1, 12, 0, tzinfo=z).astimezone(u).hour, 16)
+        finally:
+            os.environ.pop("TZ") if env is None else os.environ.update(TZ=env)
+            crm.time.tzset()
+
+
+def workbook(path, sheets):
+    """A small .xlsx, the way Excel writes one."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    names, ss = list(sheets), []
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>%s</sheets></workbook>'
+                   % "".join('<sheet name="%s" sheetId="%d" r:id="r%d"/>' % (n, i, i) for i, n in enumerate(names, 1)))
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="x">%s</Relationships>' % "".join('<Relationship Id="r%d" Target="worksheets/s%d.xml"/>' % (i, i) for i in range(1, len(names) + 1)))
+        z.writestr("xl/styles.xml", '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>')
+        for i, n in enumerate(names, 1):
+            rows = ""
+            for r, row in enumerate(sheets[n], 1):
+                cells = ""
+                for k, v in enumerate(row):
+                    ref = "%s%d" % (chr(65 + k), r)
+                    if isinstance(v, date):
+                        cells += '<c r="%s" s="1"><v>%d</v></c>' % (ref, (v - date(1899, 12, 30)).days)
+                    elif isinstance(v, (int, float)):
+                        cells += '<c r="%s"><v>%s</v></c>' % (ref, v)
+                    elif v:
+                        ss.append(v)
+                        cells += '<c r="%s" t="s"><v>%d</v></c>' % (ref, len(ss) - 1)
+                rows += '<row r="%d">%s</row>' % (r, cells)
+            z.writestr("xl/worksheets/s%d.xml" % i, '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>%s</sheetData></worksheet>' % rows)
+        z.writestr("xl/sharedStrings.xml", '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">%s</sst>' % "".join("<si><t>%s</t></si>" % escape(x) for x in ss))
+
+
+class Import(Base):
+    def imp(self, *a, map=None, code=0):
+        m = os.path.join(self.tmp, "m.json")
+        save(m, map)
+        return self.ok("import", *a, "--map", m) if not code else self.no(code, "import", *a, "--map", m)
+
+    def test_a_whole_workbook(self):
+        x = os.path.join(self.tmp, "old.xlsx")
+        workbook(x, {"People": [["Exported 3 December"], ["Record ID", "First Name", "Last Name", "Email", "Phone", "Associated Company", "Create Date"],
+                                [101, "Ana", "Ruiz", "ana@x.com", "(415) 555-0100", "Acme", date(2025, 3, 4)], [102, "Bo", "", "bo@y.com;bo@z.com", "12", "Bolt", ""], [103, "", "", "zed@z.com", "", "", ""]],
+                     "Deals": [["Deal Name", "Amount", "Deal Stage", "Close Date", "Record ID", "Associated Contact IDs"], ["Big", 12500.5, "Closed Won", date(2026, 1, 2), 900, "101;102"], ["Small", 99, "Appointment", "", 901, "103"]],
+                     "Notes": [["Record ID", "Activity date", "Note body", "Associated Contact IDs", "Type"], [1, date(2025, 5, 6), "<p>Met at the <b>yard</b>.</p><p>Blue &amp; gold</p>", 101, "NOTE"], [2, "", "orphan", 777, "CALL"]],
+                     "Tasks": [["Record ID", "Title", "Due", "Status", "Associated Contact IDs"], [5, "Send quote", date(2099, 1, 1), "Not started", 101], [6, "Old", "", "Completed", 101]]})
+        look = self.ok("import", "contact", x)
+        self.assertIn("sheets: People, Deals, Notes, Tasks", look)
+        m = json.loads(look.split("draft map:")[1])
+        self.assertEqual((m["Last Name"], m["Record ID"], m["Create Date"]), ({"field": "name", "join": " "}, "@id:hubspot", "@at"))
+        self.assertIn("1 not imported", self.imp("contact", x, "--create-links", "--dry-run", map=m))
+        self.assertIn("3 added", self.imp("contact", x, "--create-links", "--keep-going", map=m))
+        self.assertIn("phone: 12", self.ok("get", "bo@z.com"))
+        self.assertEqual(self.rows("SELECT name FROM contact WHERE email LIKE '%zed%'"), [{"name": "zed@z.com"}])
+        self.assertIn("2025-03-04", self.rows("SELECT created_at FROM contact WHERE name='Ana Ruiz'")[0]["created_at"])
+        m = json.loads(self.ok("import", "deal", x, "--sheet", "deals").split("draft map:")[1])
+        self.assertEqual(m["Deal Stage"]["values"], {"Appointment": "?", "Closed Won": "won"})
+        self.assertIn("Appointment", self.imp("deal", x, "--sheet", "Deals", map=m, code=2))
+        m["Deal Stage"]["values"]["Appointment"] = "qualifying"
+        self.imp("deal", x, "--sheet", "Deals", map=m)
+        self.assertEqual(self.rows("SELECT name, amount, stage, close_date FROM deal ORDER BY amount DESC")[0], {"name": "Big", "amount": 12500.5, "stage": "won", "close_date": "2026-01-02"})
+        for ob, sheet, n in (("activities", "Notes", 1), ("tasks", "Tasks", 2)):
+            m = json.loads(self.ok("import", ob, x, "--sheet", sheet).split("draft map:")[1])
+            self.assertIn("%d added" % n, self.imp(ob, x, "--sheet", sheet, map=m))
+            self.assertIn("0 added", self.imp(ob, x, "--sheet", sheet, map=m))
+        self.assertIn("Blue & gold", self.ok("get", "Ana Ruiz"))
+        self.assertEqual(self.rows("SELECT title FROM tasks WHERE done_at IS NULL"), [{"title": "Send quote"}])
+
+    def test_ugly_files(self):
+        f = os.path.join(self.tmp, "a.csv")
+        rows = [["Notes about this file"], ["Name", "Email", "Email", "Name"], ["Ana", "a@x.com", "b@x.com", "x"], ["J\u00fcrgen", "j@x.com", "", ""]]
+        for sep, enc in ((",", "utf-8"), (";", "cp1252"), ("\t", "utf-16"), ("|", "utf-8-sig")):
+            with open(f, "wb") as h:
+                h.write("\r\n".join(sep.join(r) for r in rows).encode(enc))
+            self.assertIn("2 rows", self.ok("import", "contact", f, ))
+            self.assertIn("Email (2)", self.ok("import", "contact", f))
+            self.assertIn("2 added", self.imp("contact", f, map={"Name": "name", "Email": "email", "Email (2)": "email"}))
+            self.assertIn("b@x.com", self.ok("get", "Ana"))
+            self.assertIn("J\u00fcrgen", self.ok("list", "contact"))
+            self.ok("undo")
+        for junk in (b"", b"\xd0\xcf\x11\xe0", b"PK\x03\x04zzz", b"%PDF-1.4", bytes(range(256))):
+            with open(f, "wb") as h:
+                h.write(junk)
+            self.no(2, "import", "contact", f)
+        save(f, json.dumps({"results": [{"id": "7", "properties": {"name": "Api Co"}}]}))
+        self.assertIn("1 added", self.imp("company", f, map={"id": "@id:hubspot", "name": "name"}))
+        for bad in ([], None, {"name": 5}, {"name": {"field": "x"}}, {"nope": "name"}, {"name": "@note"}, {"name": {"field": "name", "values": 5}}):
+            self.imp("company", f, map=bad, code=2)
 
 
 if __name__ == "__main__":
