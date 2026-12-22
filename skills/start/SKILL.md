@@ -40,8 +40,17 @@ Give every address they send from, or their own mail is counted as someone else'
 A mailbox holds more than a business. Going by names and subjects, before opening anything, drop: family and friends, health, their own money, legal and tax matters, schools,
 landlords, home services, job applications, dating, faith, politics. Also drop vendors selling to them. If you can't tell, leave it out.
 
-Don't open those threads, don't list them, and don't describe them. Say only: "I left out 34 that looked personal." If nearly everything is personal, this is the wrong mailbox:
-say so, and ask which one the business uses.
+Don't open those threads, don't list them, and don't describe them. Say only: "I left out 34 that looked personal."
+
+**Nearly everything is personal, or there is hardly any business mail?** Then this is the wrong mailbox. Say so in one line, with the address you looked at.
+Don't end there with nothing to show. If you know what the business is, from this chat, what you remember about them or their website:
+
+1. Design the CRM for it (`${CLAUDE_PLUGIN_ROOT}/skills/build/SKILL.md` part 2), put in the few business contacts you did find, and show it in the temporary folder. Say it is a start,
+   and which parts are your reading.
+2. Offer the quickest way to fill it: connect the business mailbox, or give you any list they have, such as a CRM export, a spreadsheet or LinkedIn connections.
+   They can also just name five people they are talking to now.
+
+If they run more than one business and you can't tell which this is for, ask that first, and only that.
 
 ## 4. Read what matters
 
