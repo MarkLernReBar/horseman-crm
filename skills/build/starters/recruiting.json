@@ -1,0 +1,53 @@
+{
+  "name": "Hiring",
+  "currency": "USD",
+  "people": [],
+  "activity_kinds": ["note", "call", "email", "message", "interview", "reference"],
+  "objects": {
+    "opening": {
+      "means": "A job we are filling",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "hiring_manager": {"type": "person"},
+        "must_have": {"type": "text", "many": true, "means": "What we will not hire without. Judge every candidate on these"},
+        "start_by": {"type": "date"},
+        "open": {"type": "bool", "default": true}
+      }
+    },
+    "candidate": {
+      "means": "A person",
+      "title": "name",
+      "allow_same_name": true,
+      "fields": {
+        "name": {"type": "text"},
+        "email": {"type": "email", "unique": true, "many": true},
+        "phone": {"type": "phone", "many": true},
+        "profile": {"type": "url"},
+        "came_from": {"type": "choice", "options": ["applied", "referral", "we reached out", "agency"]}
+      }
+    },
+    "application": {
+      "means": "One candidate for one opening",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text", "means": "Candidate, then opening"},
+        "candidate": {"type": "link", "to": "candidate", "required": true},
+        "opening": {"type": "link", "to": "opening", "required": true},
+        "stage": {
+          "type": "stage",
+          "options": [
+            {"name": "to review", "kind": "open", "stale_days": 3},
+            {"name": "phone screen", "kind": "open", "stale_days": 5},
+            {"name": "interviews", "kind": "open", "stale_days": 5},
+            {"name": "offer", "kind": "open", "stale_days": 2, "needs": ["reply_by"], "on_enter": {"task": "Check in on offer: {title}", "in_days": 2}},
+            {"name": "hired", "kind": "won"},
+            {"name": "closed", "kind": "lost", "needs": ["closed_because"], "on_enter": {"task": "Send a kind, clear no: {title}", "in_days": 1}}
+          ]
+        },
+        "reply_by": {"type": "date", "deadline": true},
+        "closed_because": {"type": "text", "means": "Job-related reason only"}
+      }
+    }
+  }
+}

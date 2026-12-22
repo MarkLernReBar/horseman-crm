@@ -1,0 +1,26 @@
+/* Horseman's look, shared by the live page and every saved view.
+   Night: the band on top, and anything that floats. Paper: where the work is.
+   Ember: only what needs you, or the one thing to press. Never decoration.
+   Display type: headlines and headline numbers. Text type: everything else.
+   Typefaces: Libre Caslon Condensed and Instrument Sans, both under the SIL Open Font License 1.1. */
+:root{color-scheme:light;--night:#0f0b18;--night2:#1f1830;--bone:#f1edf7;--mist:#aaa1bd;--seam:#372d4d;--ember:#ff7f45;
+--bg:#f8f7fb;--raise:#fff;--sunk:#efecf5;--ink:#1c1628;--dim:#665e78;--line:#dfdae8;--edge:#8d84a0;--hot:#b43c0b;--good:#0d7a6c;--s1:#6a4fb3;--s2:#e2571f;--s3:#12988a;
+--display:"Horseman Display","Iowan Old Style",Georgia,serif;--text:"Horseman Text",system-ui,-apple-system,"Segoe UI",sans-serif;--r:7px;--rider:__RIDER__}
+@media(prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#17121f;--raise:#211a2e;--sunk:#1f192b;--ink:#eeeaf5;--dim:#a79eb9;--line:#322a42;--edge:#756b8a;--hot:#ff9466;--good:#4cc4b2;--s1:#9a82e6;--s2:#ec6a35;--s3:#1fa595}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#17121f;--raise:#211a2e;--sunk:#1f192b;--ink:#eeeaf5;--dim:#a79eb9;--line:#322a42;--edge:#756b8a;--hot:#ff9466;--good:#4cc4b2;--s1:#9a82e6;--s2:#ec6a35;--s3:#1fa595}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 var(--text);overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+h1,h2{font-family:var(--display);font-weight:500;margin:0;letter-spacing:-.006em;overflow-wrap:anywhere}
+h1{font-size:46px;line-height:1.02;text-wrap:balance}h2{font-size:23px;line-height:1.15}
+:focus-visible{outline:2px solid var(--hot);outline-offset:2px}.band :focus-visible,.nite :focus-visible{outline-color:var(--ember)}
+/* the band: night, with the rider standing on its lower edge */
+.band{--pad:max(20px,(100% - 1200px)/2);position:relative;background:var(--rider) right calc(var(--pad) - 6px) bottom/auto min(150px,100%) no-repeat,var(--night);color:var(--bone);padding:34px calc(var(--pad) + 200px) 34px var(--pad)}
+.band small,.band .by{font:15px/1.4 var(--text);color:var(--mist);letter-spacing:0}
+/* night, floating above the page */
+.nite{background:var(--night);color:var(--bone);border:0;box-shadow:0 0 0 1px var(--seam),0 14px 40px rgb(15 11 24/.3)}
+/* needs you: the open collar, lit */
+.need{color:var(--hot);font-weight:550}.need::before{content:"";display:inline-block;width:13px;height:5px;border-radius:50%;background:var(--ember);margin-right:7px;vertical-align:.17em}
+@media(max-width:760px){h1{font-size:36px}h2{font-size:21px}.band{--pad:16px;background-size:auto min(112px,100%);background-position:right 4px bottom;padding-block:24px;padding-right:138px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media print{.band{background:none;color:#000;padding-inline:0}}

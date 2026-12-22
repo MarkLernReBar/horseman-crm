@@ -1,0 +1,84 @@
+---
+name: start
+description: >
+  The first five minutes of Horseman CRM: reads the user's email and calendar and comes back with
+  their own business already in a CRM, with live deals, who has gone quiet, and what they promised. Use when someone
+  says "get started", "set me up", "build my CRM from my inbox", "fill my CRM from my email", "who am I forgetting",
+  or has just installed Horseman and has no CRM yet. Without a mailbox, or to design from a description or a file, use horseman-crm:build.
+---
+
+# Start
+
+The aim: they connect their mail, wait a few minutes, and see their own business. No typing, no form, no empty screen.
+Speed and accuracy on the ten things that matter beat coverage of a thousand.
+
+`crm.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py"`. Do the work in a temporary folder until step 6.
+
+## 1. One question at most
+
+Say in a sentence what you will do: read their sent mail and calendar for the last year, only read, and show them what you found before keeping
+anything. If they asked for this, that is enough of a yes. Ask one thing only if you can't tell: what the business does. Their domain's website and
+the mail itself usually say.
+
+No mail connector? Offer to connect one. If they'd rather not, go to horseman-crm:build.
+
+## 2. Collect, without reading
+
+Search sent mail for the last 12 months, all pages, and calendar events from 6 months back to 2 months ahead. Ask for the fewest fields the tool allows
+(sender, recipients, date, subject), and have results saved to files, not shown. In Gmail: `in:sent newer_than:365d`. Sent mail is the point: a person the user
+wrote to is a relationship; a person who wrote to them is mostly noise.
+
+```bash
+crm.py scan <saved files...> --me them@theirbusiness.com --me other@address.com
+```
+
+It counts, per person: threads, who wrote last, meetings, the next meeting, subjects. It leaves out robots, colleagues and people they never answered.
+Give every address they send from, or their own mail is counted as someone else's.
+
+## 3. Leave their life out of it
+
+A mailbox holds more than a business. Going by names and subjects, before opening anything, drop: family and friends, health, their own money, legal and tax matters, schools,
+landlords, home services, job applications, dating, faith, politics. Also drop vendors selling to them. If you can't tell, leave it out.
+
+Don't open those threads, don't list them, and don't describe them. Say only: "I left out 34 that looked personal." If nearly everything is personal, this is the wrong mailbox:
+say so, and ask which one the business uses.
+
+## 4. Read what matters
+
+Open in full the threads that look like live business: about 30, newest first, starting with *you owe a reply*, a next meeting, or several threads. For each, note:
+who and what company, what they want, where it stands, money and dates that were stated, what each side promised, and the message id. Quote nothing private.
+
+Then work out how this business sells from what you just read: what moves (a deal, a job, a project), the steps the won ones really went through, the size that sets the price.
+That is the schema. Follow `${CLAUDE_PLUGIN_ROOT}/skills/build/SKILL.md` part 2, starting from the closest starter.
+
+## 5. Fill it
+
+`init` in the temporary folder, then `batch`: companies, people, then deals or jobs, then activity, then tasks.
+
+- Stated facts go in as facts. **A stage is your reading**: choose the earliest one the evidence supports, and add a note saying why.
+- Amounts and dates only when someone wrote them. Otherwise leave them empty. An empty field is honest; a guess is a trap.
+- A promise the user made and hasn't kept is a task, due when they said, or today if that has passed. This is the best thing you will find.
+- One activity per thread per week, dated when it happened, with `source` set to the message id.
+- About 40 people is plenty. The rest can come later.
+
+Run `check`, then `brief`.
+
+## 6. Show them
+
+Lead with what they didn't know. In this order, short:
+
+1. **"You owe these people something."** Up to five, each with who, what was promised, and when.
+2. **"These went quiet."** The most valuable first, with how long and the last thing said.
+3. **What's open**, by stage, with the total and how many have no amount.
+4. How it is set up, in a sentence, and what you left out.
+
+Then ask one question: "What's wrong here?" Fix it with them. They will correct two stages and tell you about a deal that isn't in the mail. That is them making it theirs.
+
+When they're happy, ask where it should live, recommending the first:
+
+- **A live page** (horseman-crm:live): works on their phone and with their team, nothing to set up.
+- **A folder** on their computer or in a private git repository.
+
+If they say no to keeping it, delete the temporary folder and the saved search files. Delete the search files in any case once you are done.
+
+End by offering two things: drafts for the replies they owe, left in their drafts folder and never sent, and horseman-crm:autopilot to keep it current.

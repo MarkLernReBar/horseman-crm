@@ -1,0 +1,54 @@
+{
+  "name": "Quote to job",
+  "currency": "USD",
+  "people": [],
+  "activity_kinds": ["note", "call", "email", "message", "site visit"],
+  "objects": {
+    "customer": {
+      "means": "A household or business we do work for",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "kind": {"type": "choice", "options": ["home", "business"]},
+        "phone": {"type": "phone", "unique": true, "many": true},
+        "email": {"type": "email", "unique": true, "many": true},
+        "found_us": {"type": "choice", "options": ["referral", "search", "repeat", "sign or truck", "other"]},
+        "referred_by": {"type": "link", "to": "customer"}
+      }
+    },
+    "site": {
+      "means": "A place we work at. One customer can have several",
+      "title": "address",
+      "fields": {
+        "address": {"type": "text"},
+        "customer": {"type": "link", "to": "customer", "required": true},
+        "access_notes": {"type": "text", "means": "Parking, pets, who lets us in. No alarm or door codes"}
+      }
+    },
+    "job": {
+      "means": "One piece of work, from first enquiry to paid",
+      "title": "name",
+      "value": "price",
+      "fields": {
+        "name": {"type": "text"},
+        "customer": {"type": "link", "to": "customer", "required": true},
+        "site": {"type": "link", "to": "site"},
+        "lead_tech": {"type": "person"},
+        "status": {
+          "type": "stage",
+          "options": [
+            {"name": "enquiry", "kind": "open", "p": 0.3, "stale_days": 2, "means": "They asked; we have not looked yet"},
+            {"name": "quoted", "kind": "open", "p": 0.5, "stale_days": 5, "needs": ["price"], "on_enter": {"task": "Chase quote: {title}", "in_days": 3}},
+            {"name": "booked", "kind": "open", "p": 0.95, "stale_days": 30, "needs": ["price", "visit_date"]},
+            {"name": "work done", "kind": "open", "p": 0.98, "stale_days": 7, "on_enter": {"task": "Send invoice: {title}", "in_days": 0}},
+            {"name": "paid", "kind": "won", "on_enter": {"task": "Ask for a review: {title}", "in_days": 2}},
+            {"name": "lost", "kind": "lost", "needs": ["lost_reason"]}
+          ]
+        },
+        "price": {"type": "money"},
+        "visit_date": {"type": "date", "deadline": true},
+        "lost_reason": {"type": "choice", "options": ["price", "too slow", "went elsewhere", "no reply", "not our work"]}
+      }
+    }
+  }
+}

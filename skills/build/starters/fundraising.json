@@ -1,0 +1,55 @@
+{
+  "name": "Fundraise",
+  "currency": "USD",
+  "people": [],
+  "activity_kinds": ["note", "call", "email", "meeting", "intro"],
+  "objects": {
+    "firm": {
+      "means": "A fund, or an angel investing alone",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "domain": {"type": "domain", "unique": true},
+        "check_size": {"type": "money", "means": "Typical first check"},
+        "leads": {"type": "bool", "means": "Do they lead rounds"},
+        "conflicts": {"type": "text", "means": "Competing companies in their portfolio"}
+      }
+    },
+    "investor": {
+      "means": "A person at a firm",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "email": {"type": "email", "unique": true, "many": true},
+        "firm": {"type": "link", "to": "firm"},
+        "can_say_yes": {"type": "bool", "means": "A partner with a vote"},
+        "intro_path": {"type": "text", "means": "Who can introduce us, and how well they know each other"}
+      }
+    },
+    "conversation": {
+      "means": "One firm's process in this round",
+      "title": "name",
+      "value": "amount",
+      "fields": {
+        "name": {"type": "text"},
+        "firm": {"type": "link", "to": "firm", "required": true},
+        "investors": {"type": "link", "to": "investor", "many": true},
+        "stage": {
+          "type": "stage",
+          "options": [
+            {"name": "to approach", "kind": "open", "p": 0.02, "stale_days": 14},
+            {"name": "intro asked", "kind": "open", "p": 0.05, "stale_days": 4, "on_enter": {"task": "Nudge the introducer: {title}", "in_days": 3}},
+            {"name": "first meeting", "kind": "open", "p": 0.1, "stale_days": 7},
+            {"name": "partner meeting", "kind": "open", "p": 0.3, "stale_days": 5},
+            {"name": "diligence", "kind": "open", "p": 0.5, "stale_days": 4},
+            {"name": "committed", "kind": "won", "needs": ["amount"]},
+            {"name": "passed", "kind": "lost", "needs": ["pass_reason"]}
+          ]
+        },
+        "amount": {"type": "money"},
+        "decision_by": {"type": "date", "deadline": true},
+        "pass_reason": {"type": "text", "means": "Their words, not our reading of them"}
+      }
+    }
+  }
+}

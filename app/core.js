@@ -1,0 +1,601 @@
+// The part of Horseman CRM that a web page needs: replay the log, check a change, write it as events.
+// It reads and writes exactly what scripts/crm.py does; tests/test_app.py holds the two together.
+;(function (root, make) {
+  if (typeof module === 'object' && module.exports) module.exports = make()
+  else root.Horseman = make()
+})(this, function () {
+  'use strict'
+  const ALPHA = '23456789abcdefghjkmnpqrstvwxyz'
+  const list = (v) => (v == null ? [] : Array.isArray(v) ? v.slice() : [v])
+  const blank = (v) => v == null || v === '' || (Array.isArray(v) && !v.length)
+  const uniq = (a) => [...new Set(a)]
+  const name = (o) => (typeof o === 'string' ? o : o.name)
+  function id(prefix) {
+    const b = new Uint8Array(9)
+    crypto.getRandomValues(b)
+    return prefix + '_' + [...b].map((x) => ALPHA[x % ALPHA.length]).join('')
+  }
+  function norm(s) {
+    s = String(s)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}_\s]/gu, ' ')
+    const t = s
+      .replace(/\b(inc|incorporated|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|sa|bv|pty|the)\b/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return t || s.replace(/\s+/g, ' ').trim()
+  }
+  class Stop extends Error {}
+
+  // ---- schema helpers
+  function prep(schema) {
+    const m = { schema, objects: schema.objects, objWas: {}, fldWas: {}, stage: {} }
+    for (const [n, o] of Object.entries(schema.objects)) {
+      for (const w of list(o.was)) m.objWas[w] = n
+      m.fldWas[n] = {}
+      for (const [f, d] of Object.entries(o.fields)) {
+        for (const w of list(d.was)) m.fldWas[n][w] = f
+        if (d.type === 'stage') m.stage[n] = f
+      }
+    }
+    return m
+  }
+
+  // ---- replay
+  function replay(schema, events) {
+    const s = Object.assign(prep(schema), {
+      recs: {},
+      acts: {},
+      tasks: {},
+      changes: [],
+      redirect: {},
+      txs: {},
+      undone: new Set(),
+      lastT: '',
+    })
+    const seen = new Set(),
+      purged = new Set()
+    const evs = events.filter((e) => {
+      const k = e.tx + '#' + e.n
+      if (!e.t || !e.op || seen.has(k)) return false
+      seen.add(k)
+      return true
+    })
+    const c = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+    evs.sort((a, b) => c(a.t, b.t) || c(a.w, b.w) || c(a.tx, b.tx) || a.n - b.n)
+    for (let i = evs.length - 1; i >= 0; i--) if (evs[i].op === 'undo' && !s.undone.has(evs[i].tx)) s.undone.add(evs[i].target)
+    for (const e of evs) if (e.op === 'purge') e.ids.forEach((x) => purged.add(x))
+    for (const e of evs) {
+      if (e.t > s.lastT) s.lastT = e.t
+      ;(s.txs[e.tx] = s.txs[e.tx] || { t: e.t, w: e.w, events: [] }).events.push(e)
+      if (!s.undone.has(e.tx) && !purged.has(e.id)) apply(s, e)
+    }
+    settle(s)
+    return s
+  }
+  function final(s, i) {
+    for (let k = 0; s.redirect[i] && k < 50; k++) i = s.redirect[i]
+    return i
+  }
+  function apply(s, e) {
+    const at = e.at || e.t
+    if (e.op === 'put') {
+      const i = final(s, e.id)
+      let r = s.recs[i]
+      if (!r) {
+        if (!e.o) return
+        r = s.recs[i] = { id: i, o: s.objWas[e.o] || e.o, f: {}, created: at, by: e.w, updated: e.t, deleted: false, ext: [] }
+      }
+      const was = s.fldWas[r.o] || {},
+        neu = {}
+      r.updated = e.t
+      for (const x of e.ext || []) if (!r.ext.includes(x)) r.ext.push(x)
+      for (const [k, v] of Object.entries(e.set || {})) neu[was[k] || k] = v
+      for (let [k, v] of Object.entries(e.add || {})) {
+        k = was[k] || k
+        neu[k] = uniq(list(k in neu ? neu[k] : r.f[k]).concat(list(v)))
+      }
+      for (let [k, v] of Object.entries(e.rm || {})) {
+        k = was[k] || k
+        const x = list(v)
+        neu[k] = list(k in neu ? neu[k] : r.f[k]).filter((y) => !x.includes(y))
+      }
+      for (let [k, v] of Object.entries(neu)) {
+        const old = k in r.f ? r.f[k] : null
+        if (blank(v)) {
+          delete r.f[k]
+          v = null
+        } else r.f[k] = v
+        if (JSON.stringify(old) !== JSON.stringify(v)) s.changes.push({ at, by: e.w, id: i, field: k, old, new: v, tx: e.tx })
+      }
+    } else if (e.op === 'act')
+      s.acts[e.id] = { id: e.id, at, kind: e.kind, text: e.text, by: e.w, on: list(e.on), src: e.src || null, deleted: false }
+    else if (e.op === 'task') {
+      let t = s.tasks[e.id]
+      if (!t) {
+        if (!e.set || !('title' in e.set)) return
+        t = s.tasks[e.id] = { id: e.id, title: '', due: null, owner: null, done: null, on: [], created: at, deleted: false }
+      }
+      Object.assign(t, e.set || {})
+      if ('on' in e) t.on = list(e.on)
+    } else if (e.op === 'del' || e.op === 'res') {
+      for (const m of [s.recs, s.acts, s.tasks]) if (m[e.id]) m[e.id].deleted = e.op === 'del'
+    } else if (e.op === 'merge') {
+      s.redirect[e.from] = e.id
+      if (s.recs[e.from]) s.recs[e.from].deleted = true
+    }
+  }
+  function settle(s) {
+    const ok = (i) => s.recs[i] && !s.recs[i].deleted,
+      fix = (v) => uniq(list(v).map((i) => final(s, i))).filter(ok)
+    for (const r of Object.values(s.recs))
+      for (const [f, d] of Object.entries((s.objects[r.o] || { fields: {} }).fields))
+        if (d.type === 'link' && f in r.f) {
+          const v = fix(r.f[f])
+          if (!v.length) delete r.f[f]
+          else r.f[f] = d.many ? v : v[0]
+        }
+    for (const x of Object.values(s.acts).concat(Object.values(s.tasks))) x.on = fix(x.on)
+  }
+
+  // ---- reading
+  const live = (s, o) => Object.values(s.recs).filter((r) => !r.deleted && s.objects[r.o] && (!o || r.o === o))
+  function title(s, i) {
+    const r = s.recs[i]
+    return !r ? '?' : String(r.f[(s.objects[r.o] || {}).title] || i)
+  }
+  function today(s) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: s.schema.timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+  }
+  function localDay(s, ts) {
+    if (!ts) return null
+    if (ts.length === 10) return ts
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: s.schema.timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ts.replace(/(\.\d{3})\d+Z$/, '$1Z')))
+  }
+  const plus = (d, n) => {
+    const x = new Date(d + 'T12:00:00Z')
+    x.setUTCDate(x.getUTCDate() + n)
+    return x.toISOString().slice(0, 10)
+  }
+  const days = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5)
+  function stageDef(s, r) {
+    const f = s.stage[r.o]
+    return f && r.f[f] ? s.objects[r.o].fields[f].options.find((x) => x.name === r.f[f]) || null : null
+  }
+  function times(s) {
+    const last = {},
+      since = {}
+    for (const a of Object.values(s.acts)) if (!a.deleted) for (const i of a.on) if (a.at > (last[i] || '')) last[i] = a.at
+    for (const c of s.changes) {
+      const r = s.recs[c.id]
+      if (r && c.field === s.stage[r.o] && c.new != null) since[c.id] = c.at
+    }
+    return { last, since }
+  }
+  function brief(s) {
+    const t = today(s),
+      { last, since } = times(s),
+      out = { overdue: [], today: [], soon: [], undated: [], quiet: [], dates: [] }
+    for (const k of Object.values(s.tasks)
+      .filter((k) => !k.deleted && !k.done)
+      .sort((a, b) => ((a.due || '9') < (b.due || '9') ? -1 : 1))) {
+      const n = k.due ? days(t, k.due) : null
+      if (n == null) out.undated.push(k)
+      else if (n < 0) out.overdue.push(k)
+      else if (n === 0) out.today.push(k)
+      else if (n <= 7) out.soon.push(k)
+    }
+    for (const r of live(s)) {
+      const o = s.objects[r.o],
+        st = stageDef(s, r),
+        open = !st || st.kind === 'open',
+        lim = (st || {}).stale_days || o.stale_days
+      for (const [f, d] of Object.entries(o.fields))
+        if (d.deadline && open && r.f[f]) {
+          const n = days(t, localDay(s, r.f[f]))
+          if (n <= 14) out.dates.push({ id: r.id, field: f, date: r.f[f], days: n })
+        }
+      if (open && lim) {
+        const touch = [last[r.id], since[r.id], r.created].filter(Boolean).sort().pop(),
+          n = days(localDay(s, touch), t)
+        if (n > lim) out.quiet.push({ id: r.id, days: n, limit: lim })
+      }
+    }
+    const val = (i) => {
+      const r = s.recs[i]
+      return Number(r.f[s.objects[r.o].value]) || 0
+    }
+    out.quiet.sort((a, b) => val(b.id) - val(a.id) || b.days - a.days)
+    out.dates.sort((a, b) => a.days - b.days)
+    return out
+  }
+  function show(s, d, v) {
+    if (v == null) return ''
+    if (Array.isArray(v)) return v.map((x) => show(s, d, x)).join(', ')
+    if (d.type === 'link') return title(s, v)
+    if (d.type === 'money' || d.as === 'money')
+      return Number(v).toLocaleString(undefined, {
+        style: 'currency',
+        currency: s.schema.currency || 'USD',
+        minimumFractionDigits: 0,
+        maximumFractionDigits: v % 1 ? 2 : 0,
+      })
+    if (d.type === 'bool') return v ? 'yes' : 'no'
+    if (d.type === 'person') {
+      const p = (s.schema.people || []).find((p) => p.id === v)
+      return p ? p.name || p.id : String(v)
+    }
+    return typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v)
+  }
+  function find(s, text, o) {
+    const w = String(text).toLowerCase().split(/\s+/).filter(Boolean)
+    return live(s, o)
+      .map((r) => {
+        const t = title(s, r.id).toLowerCase(),
+          hay =
+            t +
+            ' ' +
+            Object.entries(r.f)
+              .map(([k, v]) => {
+                const d = s.objects[r.o].fields[k]
+                return d ? show(s, d, v).toLowerCase() : ''
+              })
+              .join(' ')
+        return w.every((x) => hay.includes(x)) ? [w.every((x) => t.includes(x)) ? 0 : 1, t, r] : null
+      })
+      .filter(Boolean)
+      .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))
+      .map((x) => x[2])
+  }
+  function lookup(s, ref, only) {
+    ref = String(ref).trim()
+    only = list(only)
+    const i = final(s, ref),
+      rs = live(s).filter((r) => !only.length || only.includes(r.o))
+    if (s.recs[i] && !s.recs[i].deleted) return !only.length || only.includes(s.recs[i].o) ? [i] : []
+    const low = ref.toLowerCase()
+    let h = rs.filter(
+      (r) =>
+        r.ext.includes(ref) ||
+        Object.entries(s.objects[r.o].fields).some(([f, d]) => d.unique && list(r.f[f]).some((v) => String(v).toLowerCase() === low)),
+    )
+    if (h.length) return h.map((r) => r.id)
+    h = rs.filter((r) => norm(title(s, r.id)) === norm(ref))
+    const x = h.filter((r) => title(s, r.id).toLowerCase() === low)
+    return (x.length ? x : h).map((r) => r.id)
+  }
+
+  // ---- values
+  function parseDate(s, v) {
+    const x = String(v).trim().toLowerCase(),
+      t = today(s)
+    if (x in { today: 1, tomorrow: 1, yesterday: 1 }) return plus(t, { today: 0, tomorrow: 1, yesterday: -1 }[x])
+    let m = x.match(/^([+-]\d+)\s*(d|w|m)?$/)
+    if (m) return plus(t, m[1] * { d: 1, w: 7, m: 30 }[m[2] || 'd'])
+    m = x.match(/^(\d{4})-(\d\d)-(\d\d)(?:[t ].*)?$/)
+    if (m) {
+      const d = m[1] + '-' + m[2] + '-' + m[3]
+      if (!isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d) return d
+    }
+    throw new Stop("'" + v + "' is not a date I can read")
+  }
+  function when(s, v) {
+    const x = String(v).trim()
+    return /^\d{4}-\d\d-\d\dT\d\d:\d\d.*(Z|[+-]\d\d:\d\d)$/.test(x) ? new Date(x).toISOString().replace('Z', '000Z') : parseDate(s, x)
+  }
+  function coerce(s, d, v) {
+    if (typeof v === 'string') v = v.trim()
+    if (v !== null && typeof v === 'object') throw new Stop('expected one value')
+    const t = d.type
+    if (t === 'number' || t === 'money') {
+      if (typeof v === 'boolean') throw new Stop('expected a number')
+      if (typeof v === 'string') {
+        if (
+          /[€£¥₹]/.test(v) &&
+          t === 'money' &&
+          !({ '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' }[v.match(/[€£¥₹]/)[0]] === (s.schema.currency || 'USD'))
+        )
+          throw new Stop("'" + v + "' is in another currency; this CRM keeps " + (s.schema.currency || 'USD'))
+        const m = v.replace(/[$€£¥₹,\s]/g, '').match(/^(-?\d*\.?\d+)(k|m)?$/i)
+        if (!m) throw new Stop("'" + v + "' is not a number")
+        v = Number(m[1]) * ({ k: 1e3, m: 1e6 }[(m[2] || '').toLowerCase()] || 1)
+      }
+      if (!isFinite(v)) throw new Stop('not a number')
+      return Math.round(v * 1e6) / 1e6
+    }
+    if (t === 'bool') {
+      if (typeof v === 'boolean') return v
+      if (/^(true|yes|y|1)$/i.test(v)) return true
+      if (/^(false|no|n|0)$/i.test(v)) return false
+      throw new Stop("'" + v + "' is not yes or no")
+    }
+    if (t === 'date') return parseDate(s, v)
+    if (t === 'datetime') return when(s, v)
+    v = String(v)
+    if (t === 'email') {
+      v = v.toLowerCase().replace(/^mailto:/, '')
+      if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;.]+$/.test(v)) throw new Stop("'" + v + "' is not an email address")
+    }
+    if (t === 'phone') {
+      const g = v.replace(/\D/g, ''),
+        pre = String(s.schema.phone_prefix || '').replace(/\D/g, '')
+      if (g.length < 5) throw new Stop("'" + v + "' is not a phone number")
+      v = v[0] === '+' ? '+' + g : pre ? '+' + (g.length > 10 && g.startsWith(pre) ? g : pre + g.replace(/^0+/, '')) : g
+    }
+    if (t === 'domain') {
+      v = v
+        .toLowerCase()
+        .replace(/^[a-z]+:\/\//, '')
+        .split(/[/?]/)[0]
+        .split('@')
+        .pop()
+        .split(':')[0]
+        .replace(/^www\./, '')
+      if (!/^[^\s.]+(\.[^\s.]+)+$/.test(v)) throw new Stop("'" + v + "' is not a domain")
+    }
+    if (t === 'url') {
+      if (/^(javascript|data|vbscript|file):/i.test(v) || / /.test(v)) throw new Stop("'" + v + "' is not a web address")
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = 'https://' + v
+    }
+    if (t === 'choice' || t === 'stage') {
+      const n = d.options.map(name).find((n) => n.toLowerCase() === v.toLowerCase())
+      if (!n) throw new Stop("'" + v + "' is not one of: " + d.options.map(name).join(', '))
+      v = n
+    }
+    if (t === 'person' && (s.schema.people || []).length) {
+      const p = s.schema.people.find((p) => [p.id, p.name, p.email].some((x) => x && String(x).toLowerCase() === v.toLowerCase()))
+      if (!p) throw new Stop("'" + v + "' is not one of the people here")
+      v = p.id
+    }
+    return v
+  }
+
+  // ---- writing: ops in, events out. Nothing is stored here.
+  function stamp(s) {
+    let t = new Date().toISOString().replace('Z', '000Z')
+    if (t <= s.lastT) {
+      const n = Number(s.lastT.slice(20, 26)) + 1
+      t =
+        n < 1e6
+          ? s.lastT.slice(0, 20) + String(n).padStart(6, '0') + 'Z'
+          : new Date(Date.parse(s.lastT.slice(0, 19) + 'Z') + 1000).toISOString().replace('Z', '000Z')
+    }
+    return t
+  }
+  function run(s0, ops, who, src) {
+    const s = Object.assign({}, s0, {
+      recs: structuredClone(s0.recs),
+      acts: Object.assign({}, s0.acts),
+      tasks: structuredClone(s0.tasks),
+      changes: s0.changes.slice(),
+    })
+    const tx = id('tx'),
+      t = stamp(s),
+      events = [],
+      lines = [],
+      names = {}
+    const emit = (e) => {
+      const x = Object.assign({ t, w: who, tx, n: events.length }, e, { src })
+      for (const k in x) if (x[k] === undefined) delete x[k]
+      events.push(x)
+      apply(s, x)
+    }
+    const sub = (v) => (Array.isArray(v) ? v.map(sub) : typeof v === 'string' && v[0] === '$' && names[v] ? names[v] : v)
+    const one = (x, only) => {
+      x = sub(String(x))
+      const h = lookup(s, x, only)
+      if (h.length === 1) return h[0]
+      throw new Stop(
+        h.length
+          ? "'" +
+              x +
+              "' could be " +
+              h
+                .slice(0, 4)
+                .map((i) => title(s, i) + ' (' + s.recs[i].o + ')')
+                .join(' or ')
+          : "there is no '" + x + "' yet",
+      )
+    }
+    const clean = (o, vals, me) => {
+      const out = { set: {}, add: {}, rm: {} }
+      for (let [k, v] of Object.entries(vals || {})) {
+        let mode = 'set'
+        if (/[+-]$/.test(k)) {
+          mode = k.slice(-1) === '+' ? 'add' : 'rm'
+          k = k.slice(0, -1)
+        }
+        k = s.fldWas[o][k] || k
+        const d = s.objects[o].fields[k]
+        if (!d) throw new Stop(o + " has no field '" + k + "'")
+        if (d.type === 'formula') throw new Stop(k + ' is calculated')
+        if (d.from) throw new Stop(k + ' comes from ' + d.from + '; change it there')
+        v = sub(v)
+        if (mode !== 'set' && !d.many) throw new Stop(k + ' holds one value')
+        if (blank(v)) {
+          if (mode === 'set') out.set[k] = null
+          continue
+        }
+        const xs = d.many ? (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\s*;\s*/).filter(Boolean) : [v]) : [v]
+        const c = uniq(
+          xs.map((x) => {
+            try {
+              return d.type === 'link' ? one(x, d.to) : coerce(s, d, x)
+            } catch (e) {
+              throw new Stop(k.replace(/_/g, ' ') + ': ' + e.message)
+            }
+          }),
+        )
+        out[mode][k] = d.many ? c : c[0]
+        if (d.unique && mode !== 'rm')
+          for (const x of c) {
+            const h = live(s, o).find((r) => r.id !== me && list(r.f[k]).some((y) => String(y).toLowerCase() === String(x).toLowerCase()))
+            if (h) throw new Stop(title(s, h.id) + ' already has the ' + k + ' ' + x)
+          }
+      }
+      return out
+    }
+    const gate = (o, before, after) => {
+      const f = s.stage[o],
+        n = f && after[f]
+      if (!n || n === before[f]) return null
+      const st = s.objects[o].fields[f].options.find((x) => x.name === n),
+        miss = list(st.needs).filter((k) => blank(after[k]))
+      if (miss.length) {
+        const e = new Stop("'" + n + "' needs " + miss.map((k) => k.replace(/_/g, ' ')).join(' and ') + ' first')
+        e.needs = miss
+        throw e
+      }
+      return st
+    }
+    const entered = (i, st) => {
+      if (!st || !st.on_enter) return
+      const r = s.recs[i],
+        own = Object.entries(s.objects[r.o].fields)
+          .filter(([f, d]) => d.type === 'person' && !d.many && r.f[f])
+          .map(([f]) => r.f[f])[0]
+      const ti = st.on_enter.task.replace('{title}', title(s, i)),
+        due = plus(today(s), Number(st.on_enter.in_days || 0))
+      emit({ op: 'task', id: id('task'), set: { title: ti, due, owner: own || who }, on: [i] })
+      lines.push('Task: ' + ti + ', due ' + due)
+    }
+    for (const op of list(ops)) {
+      let i
+      const at = op.at ? when(s, op.at) : undefined
+      if (op.do === 'add') {
+        const o = s.objWas[op.object] || op.object,
+          ob = s.objects[o]
+        if (!ob) throw new Stop("this CRM has no '" + op.object + "'")
+        const vals = {}
+        for (const [f, d] of Object.entries(ob.fields)) if ('default' in d) vals[f] = d.default
+        Object.assign(vals, op.set)
+        const sf = s.stage[o]
+        if (sf && blank(vals[sf])) vals[sf] = name(ob.fields[sf].options[0])
+        const c = clean(o, vals),
+          v = {}
+        for (const [k, x] of Object.entries(c.set)) if (x != null) v[k] = x
+        if (!v[ob.title]) throw new Stop('a ' + o + ' needs a ' + ob.title)
+        if (!ob.allow_same_name) {
+          const h = live(s, o).find(
+            (r) =>
+              norm(title(s, r.id)) === norm(v[ob.title]) &&
+              !Object.entries(ob.fields).some(([f, d]) => d.unique && !blank(v[f]) && !blank(r.f[f])),
+          )
+          if (h) throw new Stop(title(s, h.id) + ' is already here')
+        }
+        const st = gate(o, {}, v)
+        i = id(o)
+        emit({ op: 'put', id: i, o, set: v, at })
+        lines.push('Add ' + o.replace(/_/g, ' ') + ': ' + v[ob.title])
+        entered(i, st)
+      } else if (op.do === 'set') {
+        i = one(op.ref)
+        const r = s.recs[i],
+          c = clean(r.o, op.set, i),
+          after = Object.assign({}, r.f, c.set)
+        if (s.objects[r.o].title in c.set && !c.set[s.objects[r.o].title]) throw new Stop('it needs a ' + s.objects[r.o].title)
+        for (const [k, x] of Object.entries(c.add)) after[k] = list(after[k]).concat(x)
+        for (const k of Object.keys(c.set)) if (JSON.stringify(r.f[k] == null ? null : r.f[k]) === JSON.stringify(c.set[k])) delete c.set[k]
+        const some = (x) => (Object.keys(x).length ? x : undefined)
+        if (!some(c.set) && !some(c.add) && !some(c.rm)) {
+          if (op.as) names['$' + String(op.as).replace(/^\$/, '')] = i
+          continue
+        }
+        const st = gate(r.o, r.f, after),
+          fs = s.objects[r.o].fields
+        for (const [k, x] of Object.entries(c.set).concat(Object.entries(c.add)))
+          lines.push(title(s, i) + ': ' + k.replace(/_/g, ' ') + (x == null ? ' cleared' : ' is ' + show(s, fs[k], x)))
+        for (const [k, x] of Object.entries(c.rm)) lines.push(title(s, i) + ': remove ' + k.replace(/_/g, ' ') + ' ' + show(s, fs[k], x))
+        emit({ op: 'put', id: i, set: some(c.set), add: some(c.add), rm: some(c.rm), at })
+        entered(i, st)
+      } else if (op.do === 'log') {
+        const kinds = s.schema.activity_kinds || ['note', 'call', 'email', 'meeting', 'message'],
+          k = String(op.kind || 'note').toLowerCase()
+        if (!kinds.includes(k)) throw new Stop("'" + k + "' is not one of: " + kinds.join(', '))
+        if (!String(op.text || '').trim()) throw new Stop('the note is empty')
+        const on = uniq(list(op.on).map((x) => one(x)))
+        if (!on.length) throw new Stop('who or what is this about?')
+        i = id('act')
+        emit({ op: 'act', id: i, kind: k, text: String(op.text).trim(), on, at })
+        lines.push(k[0].toUpperCase() + k.slice(1) + ' on ' + on.map((x) => title(s, x)).join(', ') + ': ' + String(op.text).trim())
+      } else if (op.do === 'task') {
+        if (!String(op.title || '').trim()) throw new Stop('the task needs a title')
+        const due = op.due ? parseDate(s, op.due) : null
+        i = id('task')
+        emit({
+          op: 'task',
+          id: i,
+          set: { title: String(op.title).trim(), due, owner: op.owner ? coerce(s, { type: 'person' }, op.owner) : who },
+          on: uniq(list(op.on).map((x) => one(x))),
+        })
+        lines.push('Task: ' + op.title + (due ? ', due ' + due : ''))
+      } else if (op.do === 'done' || op.do === 'reopen') {
+        const k =
+          s.tasks[op.ref] ||
+          Object.values(s.tasks).filter((k) => !k.done && !k.deleted && k.title.toLowerCase().includes(String(op.ref).toLowerCase()))
+        const x = Array.isArray(k) ? (k.length === 1 ? k[0] : null) : k
+        if (!x) throw new Stop("which task is '" + op.ref + "'?")
+        i = x.id
+        emit({ op: 'task', id: i, set: { done: op.do === 'done' ? t : null } })
+        lines.push((op.do === 'done' ? 'Done: ' : 'Reopen: ') + x.title)
+      } else throw new Stop("can't do '" + op.do + "' here")
+      if (op.as) names['$' + String(op.as).replace(/^\$/, '')] = i
+    }
+    return { tx, t, w: who, events, lines }
+  }
+  function undo(s, target, who) {
+    return { tx: id('tx'), t: stamp(s), w: who, events: [], target }
+  }
+  // a change as database documents, split so none is too large
+  function docs(ch) {
+    const evs = ch.target ? [{ t: ch.t, w: ch.w, tx: ch.tx, n: 0, op: 'undo', target: ch.target }] : ch.events,
+      out = []
+    let part = [],
+      size = 0
+    const flush = () => {
+      if (part.length) out.push({ id: ch.tx + (out.length ? '-' + out.length : ''), data: { t: ch.t, w: ch.w, j: JSON.stringify(part) } })
+      part = []
+      size = 0
+    }
+    for (const e of evs) {
+      const n = JSON.stringify(e).length * 2
+      if (size + n > 180000) flush()
+      part.push(e)
+      size += n
+    }
+    flush()
+    return out
+  }
+  return {
+    replay,
+    run,
+    undo,
+    docs,
+    brief,
+    find,
+    lookup,
+    title,
+    show,
+    live,
+    times,
+    stageDef,
+    today,
+    localDay,
+    days,
+    plus,
+    Stop,
+    blank,
+    list,
+    optName: name,
+  }
+})

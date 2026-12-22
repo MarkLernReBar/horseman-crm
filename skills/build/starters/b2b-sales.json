@@ -1,0 +1,56 @@
+{
+  "name": "B2B sales",
+  "currency": "USD",
+  "people": [],
+  "activity_kinds": ["note", "call", "email", "meeting", "message", "demo"],
+  "objects": {
+    "company": {
+      "means": "An organization we sell to or might",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "domain": {"type": "domain", "unique": true},
+        "owner": {"type": "person"},
+        "fit": {"type": "choice", "options": ["strong", "possible", "poor"], "means": "How well they match our ideal customer. Say why in fit_reason"},
+        "fit_reason": {"type": "text"},
+        "size": {"type": "number", "means": "REPLACE with the size measure that predicts deal size here: seats, units, trucks, locations"}
+      }
+    },
+    "contact": {
+      "means": "A person",
+      "title": "name",
+      "fields": {
+        "name": {"type": "text"},
+        "email": {"type": "email", "unique": true, "many": true},
+        "phone": {"type": "phone", "many": true},
+        "role": {"type": "text", "means": "Job title as they write it"},
+        "company": {"type": "link", "to": "company"}
+      }
+    },
+    "deal": {
+      "means": "One buying decision with a possible yes. Not a cold lead",
+      "title": "name",
+      "value": "amount",
+      "fields": {
+        "name": {"type": "text"},
+        "company": {"type": "link", "to": "company", "required": true},
+        "contacts": {"type": "link", "to": "contact", "many": true},
+        "owner": {"type": "person"},
+        "stage": {
+          "type": "stage",
+          "options": [
+            {"name": "qualifying", "kind": "open", "p": 0.1, "stale_days": 10, "means": "They agreed to talk; we don't know yet if the problem is real"},
+            {"name": "evaluating", "kind": "open", "p": 0.3, "stale_days": 10, "needs": ["problem"], "means": "Confirmed problem, actively comparing options"},
+            {"name": "proposal", "kind": "open", "p": 0.6, "stale_days": 7, "needs": ["amount", "close_date"], "means": "They have a price in writing", "on_enter": {"task": "Follow up on proposal: {title}", "in_days": 3}},
+            {"name": "won", "kind": "won", "needs": ["amount"], "means": "Signed"},
+            {"name": "lost", "kind": "lost", "needs": ["lost_reason"], "means": "They said no, or went silent past the point of return"}
+          ]
+        },
+        "amount": {"type": "money", "means": "First-year value"},
+        "close_date": {"type": "date", "deadline": true, "means": "When they said they will decide, not when we hope"},
+        "problem": {"type": "text", "means": "The problem in their words"},
+        "lost_reason": {"type": "choice", "options": ["no decision", "price", "competitor", "missing feature", "bad timing", "bad fit"]}
+      }
+    }
+  }
+}

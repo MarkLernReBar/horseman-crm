@@ -1,0 +1,258 @@
+"""Keeps a CRM folder and a live CRM page in step. No network here: Claude carries the files.
+
+The page's database holds the same log as the folder:
+    meta/*        the schema, playbook, views, plays and calculated values
+    base/b00001   older history, packed
+    log/<tx>      one document per recent change
+Changes are only ever added, and each has its own id, so both sides can write at once.
+"""
+import json, os
+
+PART = 180000  # characters of events in one document; the database allows 256 KiB
+PACK_AT = 300  # recent changes before they are packed together
+
+
+def _state(root):
+    p = os.path.join(root, ".cloud.json")
+    if os.path.isfile(p):
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    return {"slug": None, "known": {}, "meta": {}, "logdocs": {}, "basedocs": {}, "bases": 0}
+
+
+def _save(m, root, st):
+    m.write_json(os.path.join(root, ".cloud.json"), st)
+
+
+def _docs(paths):
+    """Documents from whatever the database tools saved: one JSON object per line, or one JSON value."""
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            text = f.read()
+        found = []
+        try:
+            found = [json.loads(text)]
+        except ValueError:
+            for line in text.splitlines():
+                line = line.strip().rstrip(",")
+                if line.startswith("{"):
+                    try:
+                        found.append(json.loads(line))
+                    except ValueError:
+                        pass
+        while found:
+            x = found.pop(0)
+            if isinstance(x, list):
+                found = x + found
+            elif isinstance(x, dict) and isinstance(x.get("data"), dict) and (x.get("id") or x.get("path")):
+                yield str(x.get("path") or x["id"]).split("/")[-1], x["data"], x.get("version")
+            elif isinstance(x, dict):
+                found = [v for k, v in x.items() if k in ("docs", "documents", "results", "items")] + found
+
+
+def _split(evs):
+    part, size = [], 0
+    for e in evs:
+        n = len(json.dumps(e, ensure_ascii=False).encode("utf-8"))
+        if part and size + n > PART:
+            yield part
+            part, size = [], 0
+        part.append(e)
+        size += n
+    if part:
+        yield part
+
+
+def pull(m, root, files, slug):
+    """Bring the page's documents into the folder. Creates the folder the first time."""
+    st, evs, meta, new = _state(root), [], {}, 0
+    st["slug"] = slug or st["slug"]
+    st["logdocs"], st["basedocs"] = {}, {}
+    for i, d, ver in _docs(files):
+        if i in ("schema", "playbook", "views", "plays", "computed"):
+            meta[i] = d
+            st["meta"][i] = {"version": ver, "j": st["meta"].get(i, {}).get("j")}
+        elif "j" in d:
+            got = json.loads(d["j"])
+            evs += got
+            if i.startswith("tx_"):
+                st["logdocs"][i] = ver
+            else:
+                st["basedocs"][i] = ver
+                st["bases"] = max(st["bases"], int("".join(c for c in i if c.isdigit()) or 0))
+    fresh = not os.path.isfile(os.path.join(root, "crm.json"))
+    if fresh and "schema" not in meta:
+        raise m.CrmError("no schema document in those files; read the 'meta' collection too")
+    for d in ("log", "views", "plays"):
+        os.makedirs(os.path.join(root, d), exist_ok=True)
+    if fresh:
+        with open(os.path.join(root, ".gitignore"), "w") as f:
+            f.write(".lock\n*.tmp\nout/\n__pycache__/\n.cloud.json\n")
+        m.install_self(root)
+    for k, v in meta.items():  # the page's copy wins unless the folder's has changed since the last sync
+        j = v.get("j")
+        if k == "computed" and fresh and j and json.loads(j).get("$calls"):
+            m.write_json(os.path.join(root, "calls.json"), json.loads(j)["$calls"])
+        if k == "computed" or j == st["meta"][k]["j"]:
+            continue
+        if not fresh and _meta(root, k) not in (st["meta"][k]["j"], j):
+            print("note: %s changed in both places; kept the folder's. Compare before sending." % k)
+            continue
+        if k == "schema":
+            errs = m.validate_schema(json.loads(j))
+            if errs:
+                raise m.CrmError("the page's schema has problems:\n  - " + "\n  - ".join(errs))
+            m.write_json(os.path.join(root, "crm.json"), json.loads(j))
+        elif k == "playbook":
+            with open(os.path.join(root, "CRM.md"), "w", encoding="utf-8") as f:
+                f.write(j)
+        else:
+            for n, body in json.loads(j).items():
+                n = os.path.basename(n)
+                with open(os.path.join(root, k, n), "w", encoding="utf-8") as f:
+                    f.write(body)
+        st["meta"][k]["j"] = _meta(root, k)
+    have = {(e["tx"], e["n"]) for e in m.Crm(root, _anyone(root)).events()}
+    by = {}
+    for e in evs:
+        st["known"][e["tx"]] = max(st["known"].get(e["tx"], 0), e["n"] + 1)
+        if (e["tx"], e["n"]) not in have:
+            have.add((e["tx"], e["n"]))
+            by.setdefault("".join(c for c in str(e["w"]) if c.isalnum() or c in "_-") or "me", []).append(e)
+            new += 1
+    for w, es in by.items():
+        with open(os.path.join(root, "log", w + ".jsonl"), "a", encoding="utf-8", newline="\n") as f:
+            f.writelines(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in es)
+    _save(m, root, st)
+    return new, fresh
+
+
+def _anyone(root):
+    with open(os.path.join(root, "crm.json"), encoding="utf-8-sig") as f:
+        p = json.load(f).get("people") or []
+    return p[0]["id"] if p else None
+
+
+def _meta(root, k):
+    def text(p):
+        with open(p, encoding="utf-8-sig") as f:
+            return f.read()
+    if k == "schema":
+        return json.dumps(json.loads(text(os.path.join(root, "crm.json"))), ensure_ascii=False)
+    if k == "playbook":
+        p = os.path.join(root, "CRM.md")
+        return text(p) if os.path.isfile(p) else ""
+    d, ext = os.path.join(root, k), {"views": ".json", "plays": ".md"}[k]
+    return json.dumps({n: text(os.path.join(d, n)) for n in sorted(os.listdir(d)) if n.endswith(ext)} if os.path.isdir(d) else {}, ensure_ascii=False)
+
+
+def push(m, root, c, out):
+    """Write what the page doesn't have yet as files, in batches the database accepts."""
+    st, sets, dels = _state(root), [], []
+    os.makedirs(out, exist_ok=True)
+
+    def put(path, data, ver=None, op="set"):
+        p = os.path.join(os.path.abspath(out), path.replace("/", "__") + ".json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        x = {"op": op, "path": path, "file_path": p}
+        if ver:
+            x["ifVersion"] = ver
+        sets.append((x, os.path.getsize(p)))
+    pend = {"known": {}, "meta": {}, "logdocs": {}, "bases": st["bases"]}
+    for k in ("schema", "playbook", "views", "plays"):
+        j = _meta(root, k)
+        if j != st["meta"].get(k, {}).get("j"):
+            put("meta/" + k, {"j": j}, st["meta"].get(k, {}).get("version"))
+            pend["meta"][k] = j
+    formulas = {n: [f for f, d in o["fields"].items() if d["type"] == "formula"] for n, o in c.objects.items()}
+    calls = m.load_calls(c)
+    if any(formulas.values()) or calls or st["meta"].get("computed", {}).get("j"):
+        vals = {"$calls": calls} if calls else {}
+        for n, fs in formulas.items():
+            if fs:
+                cols, rows, _ = c.select('SELECT id, %s FROM "%s"' % (", ".join('"%s"' % f for f in fs), n), 10 ** 6)
+                for r in rows:
+                    v = {f: x for f, x in zip(fs, r[1:]) if x is not None}
+                    if v:
+                        vals[r[0]] = v
+        j = json.dumps(vals, ensure_ascii=False)
+        if len(j.encode()) < 240000 and j != st["meta"].get("computed", {}).get("j"):
+            put("meta/computed", {"j": j, "at": m.utc(m.datetime.now(m.timezone.utc))}, st["meta"].get("computed", {}).get("version"))
+            pend["meta"]["computed"] = j
+    todo = []
+    for tx, t in c.txs.items():
+        es = [e for e in t["events"] if e["n"] >= st["known"].get(tx, 0)]
+        if es:
+            todo += es
+            pend["known"][tx] = max(e["n"] for e in es) + 1
+    # an erased person must be gone from the page too, so its whole log is written again without them
+    erase = any(e["op"] == "purge" for e in todo)
+    pack = erase or len(st["logdocs"]) + len(pend["known"]) > PACK_AT
+    size = sum(len(json.dumps(e)) for e in todo)
+    if pack or size > PART:  # a big import, or many small changes: pack them
+        if pack:
+            old = {i.split("-")[0] for i in st["logdocs"]}
+            todo = [e for tx, t in c.txs.items() if erase or tx in old or tx in pend["known"] for e in t["events"]]
+            dels = [{"op": "delete", "path": "log/" + i, "ifVersion": v} for i, v in st["logdocs"].items() if v]
+            dels += [{"op": "delete", "path": "base/" + i, "ifVersion": v} for i, v in st["basedocs"].items() if v and erase]
+        for part in _split(sorted(todo, key=lambda e: (e["t"], e["tx"], e["n"]))):
+            pend["bases"] += 1
+            put("base/b%05d" % pend["bases"], {"j": json.dumps(part, ensure_ascii=False, separators=(",", ":"))})
+    else:
+        for tx in pend["known"]:
+            es = [e for e in todo if e["tx"] == tx]
+            put("log/" + tx + ("-r" if st["known"].get(tx) else ""), {"t": es[0]["t"], "w": es[0]["w"], "j": json.dumps(es, ensure_ascii=False, separators=(",", ":"))})
+    batches, cur, size = [], [], 0
+    for x, n in sets:
+        if cur and (len(cur) == 40 or size + n > 850000):
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(x)
+        size += n
+    if cur:
+        batches.append(cur)
+    st["pending"] = pend
+    st["packed"] = bool(dels)
+    _save(m, root, st)
+    return st["slug"], batches, [dels[i:i + 40] for i in range(0, len(dels), 40)]
+
+
+def sent(m, root):
+    st = _state(root)
+    p = st.pop("pending", None)
+    if not p:
+        raise m.CrmError("nothing was waiting to be sent")
+    st["known"].update(p["known"])
+    st["bases"] = p["bases"]
+    for k, j in p["meta"].items():
+        st["meta"][k] = {"version": (st["meta"].get(k, {}).get("version") or 0) + 1, "j": j}
+    if st.pop("packed", False):
+        st["logdocs"] = {}
+    _save(m, root, st)
+    return len(p["known"])
+
+
+def cmd_cloud(a, c_of, m, root):
+    if a.action == "in":
+        new, fresh = pull(m, root, a.files, a.slug)
+        c = c_of()
+        print("%s: %d new event(s) from the page" % ("folder created" if fresh else "folder updated", new))
+        n = c.catch_up()
+        for x in c.notes:
+            print(x)
+        if n:
+            print("ran the rules on %d change(s) made on the page, saved %s" % (n, c.commit()))
+        notes = [x for x in c.acts.values() if x["kind"] == "inbox" and not x["deleted"]]
+        for x in notes:
+            print("WAITING FOR YOU  %s  %s: %s" % (x["id"], x["by"], x["text"]))
+        if notes:
+            print("Those were typed on the page without Claude. File each one, then delete it.")
+    elif a.action == "out":
+        slug, batches, dels = push(m, root, c_of(), a.out or os.path.join(root, "out", "cloud"))
+        m.dump({"slug": slug, "write_files": batches, "then_delete": dels, "next": "crm.py cloud sent" if batches or dels else "nothing to send"})
+    elif a.action == "sent":
+        print("noted: %d change(s) are on the page" % sent(m, root))
+    else:
+        st = _state(root)
+        print("page: %s\nchanges it has: %d\nrecent documents: %d, packed: %d" % (st["slug"] or "not connected", len(st["known"]), len(st["logdocs"]), st["bases"]))
