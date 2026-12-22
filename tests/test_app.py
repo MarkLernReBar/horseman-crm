@@ -57,7 +57,7 @@ class Agree(Base):
             a = R.choice([("set", "D %d" % i, "stage=" + R.choice(["evaluating", "proposal", "qualifying"]), "problem=x%d" % n, "close_date=+%dd" % R.randrange(-9, 20)),
                           ("set", "p%d@x.com" % i, "email-=q%d@x.com" % i), ("set", "p%d@x.com" % i, "email+=z%d@x.com" % n), ("set", "D %d" % i, "contacts+=p%d@x.com" % j),
                           ("log", "call", "said %d é ✓" % n, "--on", "D %d" % i, "--at", "2026-11-2%d" % (n % 10)), ("task", "t%d" % n, "--on", "D %d" % i, "--due", "%+dd" % R.randrange(-5, 9)),
-                          ("merge", "c%d.com" % i, "c%d.com" % j), ("delete", "D %d" % i), ("undo",), ("done", "t%d" % (n - 1)), ("set", "Co %d" % i, "size=", "fit=strong")])
+                          ("merge", "c%d.com" % i, "c%d.com" % j), ("delete", "D %d" % i), ("undo",), ("done", "t%d" % (n - 1)), ("task", "again%d" % n, "--every", "6w"), ("done", "again"), ("set", "Co %d" % i, "size=", "fit=strong")])
             self.run_(*a)
         self.assertGreater(len(self.same().changes), 60)
 
@@ -78,16 +78,21 @@ class Agree(Base):
                [{"do": "add", "object": "company", "set": {"name": "ACME Inc"}}],                            # duplicate
                [{"do": "add", "object": "contact", "set": {"name": "X", "email": "jo@acme.com"}}],          # duplicate email
                [{"do": "done", "ref": "Send terms"}], [{"do": "set", "ref": "Nobody", "set": {"role": "x"}}], [{"do": "purge", "ref": "Pilot"}],
-               [{"do": "set", "ref": "Pilot", "set": {"company": ""}}]]
+               [{"do": "set", "ref": "Pilot", "set": {"company": ""}}],
+               [{"do": "task", "title": "Check in with Jo", "due": "2026-01-31", "every": "monthly", "on": ["Jo"]}], [{"do": "done", "ref": "Check in"}],
+               [{"do": "edit_task", "ref": "Check in", "due": "2099-05-05", "every": ""}], [{"do": "task", "title": "x", "every": "often"}],
+               [{"do": "log", "kind": "note", "text": "wrong", "on": ["Jo"], "as": "n"}, {"do": "delete", "ref": "$n"}]]
         got = node(c.schema, c.events(), ops)
-        self.assertEqual(["stop" in m for m in got["made"]], [False, True, False, True, True, False, True, True, False])
+        self.assertEqual(["stop" in m for m in got["made"]], [False, True, False, True, True, False, True, True, False, False, False, False, True, False])
         self.assertIn("close date", got["made"][1]["stop"])
         with open(self.d + "/log/me.jsonl", "w", encoding="utf-8") as f:
             f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in got["events"])
         _, want = py(self.d)
         for k in ("recs", "acts", "tasks", "since"):
             self.assertEqual(got[k], want[k], k)
-        self.assertEqual(self.rows("SELECT title FROM tasks WHERE done_at IS NULL"), [{"title": "Follow up on proposal: Pilot"}])
+        self.assertEqual(self.rows("SELECT title FROM tasks WHERE done_at IS NULL"), [{"title": "Follow up on proposal: Pilot"}, {"title": "Check in with Jo"}])
+        self.assertEqual(self.rows("SELECT due, repeats FROM tasks WHERE done_at IS NULL AND title LIKE 'Check%'"), [{"due": "2099-05-05", "repeats": None}])
+        self.assertEqual(self.rows("SELECT text FROM activities WHERE text='wrong'"), [])
         self.assertIn("1 problem", self.ok("check"))  # only the company it was left without
 
 

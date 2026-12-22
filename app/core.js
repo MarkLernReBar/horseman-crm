@@ -16,8 +16,7 @@
     return prefix + '_' + [...b].map((x) => ALPHA[x % ALPHA.length]).join('')
   }
   function norm(s) {
-    s = String(s)
-      .toLowerCase()
+    s = fold(s)
       .replace(/[^\p{L}\p{N}_\s]/gu, ' ')
     const t = s
       .replace(/\b(inc|incorporated|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|sa|bv|pty|the)\b/g, ' ')
@@ -45,6 +44,29 @@
   // Is this log entry one we could have written? The same rules as sound() in scripts/crm.py.
   const STAMP = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?Z$/,
     DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/
+  const EVERY = /^[1-9][0-9]{0,2}[dwmy]$/,
+    OFTEN = { daily: '1d', weekly: '1w', fortnightly: '2w', biweekly: '2w', monthly: '1m', quarterly: '3m', yearly: '1y', annually: '1y' }
+  // how often a task comes back, and the date one step on: the same as every() and later() in scripts/crm.py
+  function every(v) {
+    const t = String(v).trim().toLowerCase(),
+      m = /^(?:every\s+)?(\d*)\s*(d|w|m|q|y|days?|weeks?|months?|quarters?|years?)$/.exec(t),
+      n = m && Number(m[1] || 1),
+      x = OFTEN[t] || (m && (m[2][0] === 'q' ? n * 3 + 'm' : n + m[2][0]))
+    if (!x || !EVERY.test(x)) throw new Stop("'" + v + "' isn't a time between tasks. Try \"every 6 weeks\"")
+    return x
+  }
+  function later(d, ev, day) {
+    const n = parseInt(ev, 10),
+      u = ev.slice(-1)
+    if (u === 'd' || u === 'w') return plus(d, n * (u === 'w' ? 7 : 1))
+    const [y, m, dd] = d.split('-').map(Number),
+      k = y * 12 + m - 1 + n * (u === 'y' ? 12 : 1),
+      Y = Math.floor(k / 12),
+      M = k % 12,
+      last = new Date(Date.UTC(Y, M + 1, 0)).getUTCDate()
+    return new Date(Date.UTC(Y, M, Math.min(day || dd, last))).toISOString().slice(0, 10)
+  }
+  const fold = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
   const days_ = new Map() // the same few thousand days come up again and again
   const realDay = (s) => {
       let r = days_.get(s)
@@ -89,8 +111,8 @@
     if (e.op === 'task') {
       if (!vals('set') || !ids('on')) return false
       const s = e.set || {},
-        keys = ['title', 'due', 'owner', 'done']
-      return Object.keys(s).every((k) => keys.includes(k) && (str(s[k]) || (k !== 'title' && s[k] === null))) && (!s.due || realDay(s.due)) && (!s.done || realDay(s.done) || realTime(s.done))
+        keys = ['title', 'due', 'owner', 'done', 'every']
+      return Object.keys(s).every((k) => keys.includes(k) && (str(s[k]) || (k !== 'title' && s[k] === null))) && (!s.due || realDay(s.due)) && (!s.done || realDay(s.done) || realTime(s.done)) && (!s.every || EVERY.test(s.every))
     }
     if (e.op === 'merge') return text(e.from) && e.from !== e.id
     if (e.op === 'undo') return text(e.target)
@@ -171,7 +193,7 @@
       let t = s.tasks[e.id]
       if (!t) {
         if (!e.set || !('title' in e.set)) return
-        t = s.tasks[e.id] = { id: e.id, title: '', due: null, owner: null, done: null, on: [], created: at, deleted: false }
+        t = s.tasks[e.id] = { id: e.id, title: '', due: null, owner: null, done: null, every: null, on: [], created: at, deleted: false }
       }
       Object.assign(t, e.set || {})
       if (e.on != null) t.on = list(e.on)
@@ -304,20 +326,22 @@
     return typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v)
   }
   function find(s, text, o) {
-    const w = String(text).toLowerCase().split(/\s+/).filter(Boolean)
+    const dg = String(text).replace(/\D/g, ''),
+      num = dg.length >= 7 && /^[\d\s()+.x-]+$/.test(text) ? dg.replace(/^0+/, '') : null
+    const w = fold(text).split(/\s+/).filter(Boolean)
     return live(s, o)
       .map((r) => {
-        const t = title(s, r.id).toLowerCase(),
+        const t = fold(title(s, r.id)),
           hay =
             t +
             ' ' +
             Object.entries(r.f)
               .map(([k, v]) => {
                 const d = s.objects[r.o].fields[k]
-                return d ? show(s, d, v).toLowerCase() : ''
+                return d ? fold(show(s, d, v)) : ''
               })
               .join(' ')
-        return w.every((x) => hay.includes(x)) ? [w.every((x) => t.includes(x)) ? 0 : 1, t, r] : null
+        return (num && hay.includes(num)) || w.every((x) => hay.includes(x)) ? [w.every((x) => t.includes(x)) ? 0 : 1, t, r] : null
       })
       .filter(Boolean)
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))
@@ -596,28 +620,74 @@
         lines.push(k[0].toUpperCase() + k.slice(1) + ' on ' + on.map((x) => title(s, x)).join(', ') + ': ' + String(op.text).trim())
       } else if (op.do === 'task') {
         if (!String(op.title || '').trim()) throw new Stop('the task needs a title')
-        const due = op.due ? parseDate(s, op.due) : null
+        const ev = op.every ? every(op.every) : null,
+          due = op.due ? parseDate(s, op.due) : ev ? later(today(s), ev) : null
         i = id('task')
         emit({
           op: 'task',
           id: i,
-          set: { title: String(op.title).trim(), due, owner: op.owner ? coerce(s, { type: 'person' }, op.owner) : who },
+          set: { title: String(op.title).trim(), due, owner: op.owner ? coerce(s, { type: 'person' }, op.owner) : who, ...(ev ? { every: ev } : {}) },
           on: uniq(list(op.on).map((x) => one(x))),
         })
-        lines.push('Task: ' + op.title + (due ? ', due ' + due : ''))
-      } else if (op.do === 'done' || op.do === 'reopen') {
+        lines.push('Task: ' + op.title + (due ? ', due ' + due : '') + (ev ? ', and again ' + often(ev) : ''))
+      } else if (op.do === 'done' || op.do === 'reopen' || op.do === 'edit_task') {
         const k =
           s.tasks[op.ref] ||
           Object.values(s.tasks).filter((k) => !k.done && !k.deleted && k.title.toLowerCase().includes(String(op.ref).toLowerCase()))
         const x = Array.isArray(k) ? (k.length === 1 ? k[0] : null) : k
         if (!x) throw new Stop("which task is '" + op.ref + "'?")
         i = x.id
-        emit({ op: 'task', id: i, set: { done: op.do === 'done' ? t : null } })
-        lines.push((op.do === 'done' ? 'Done: ' : 'Reopen: ') + x.title)
+        if (op.do === 'edit_task') {
+          const set = {}
+          if (op.title) set.title = String(op.title)
+          if (op.due !== undefined) set.due = op.due ? parseDate(s, op.due) : null
+          if (op.owner) set.owner = coerce(s, { type: 'person' }, op.owner)
+          if (op.every !== undefined) set.every = op.every ? every(op.every) : null
+          emit({ op: 'task', id: i, set, on: op.on ? uniq(list(op.on).map((x) => one(x))) : undefined })
+          lines.push('Task: ' + (set.title || x.title) + (set.due ? ', now due ' + set.due : '') + (set.every ? ', and again ' + often(set.every) : ''))
+        } else {
+          const was = { ...x, on: list(x.on) }
+          emit({ op: 'task', id: i, set: { done: op.do === 'done' ? t : null } })
+          let more = ''
+          if (op.do === 'done' && was.every && !was.done) {
+            const now = today(s)
+            let due = was.due || now
+            const day = Number(due.slice(8))
+            do due = later(due, was.every, day)
+            while (due <= now)
+            emit({ op: 'task', id: id('task'), set: { title: was.title, due, owner: was.owner, every: was.every }, on: was.on })
+            more = '. Comes back ' + due
+          }
+          lines.push((op.do === 'done' ? 'Done: ' : 'Reopen: ') + x.title + more)
+        }
+      } else if (op.do === 'delete') {
+        const y = sub(String(op.ref)),
+          x = s.acts[y] || s.tasks[y] ? y : one(y)
+        i = x
+        lines.push('Delete ' + (s.acts[x] ? 'the ' + s.acts[x].kind + ': ' + s.acts[x].text.slice(0, 80) : s.tasks[x] ? 'the task: ' + s.tasks[x].title : title(s, x)))
+        emit({ op: 'del', id: x })
       } else throw new Stop("can't do '" + op.do + "' here")
       if (op.as) names['$' + String(op.as).replace(/^\$/, '')] = i
     }
     return { tx, t, w: who, events, lines }
+  }
+  const often = (e) => {
+    const n = parseInt(e, 10),
+      u = { d: 'day', w: 'week', m: 'month', y: 'year' }[e.slice(-1)]
+    return n === 1 ? 'every ' + u : 'every ' + n + ' ' + u + 's'
+  }
+  // spelled almost the same: one letter out in a short word, two in a long one
+  function near(a, b) {
+    const lim = Math.min(a.length, b.length) >= 7 ? 2 : 1
+    if (Math.abs(a.length - b.length) > lim) return false
+    let p = Array.from({ length: b.length + 1 }, (_, i) => i)
+    for (let i = 1; i <= a.length; i++) {
+      const q = [i]
+      for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (Math.min(...q) > lim) return false
+      p = q
+    }
+    return p[b.length] <= lim
   }
   function undo(s, target, who) {
     return { tx: id('tx'), t: stamp(s), w: who, events: [], target }
@@ -660,6 +730,9 @@
     zone: (s) => calendar(s).resolvedOptions().timeZone,
     days,
     plus,
+    fold,
+    near,
+    often,
     Stop,
     blank,
     list,

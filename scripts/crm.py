@@ -13,7 +13,7 @@ needs it, into an in-memory SQLite database that is thrown away on exit.
 
 Standard library only. No network access. Python 3.8+.
 """
-import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time
+import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
 VERSION = "0.4.1"
@@ -52,8 +52,14 @@ def utc(dt):
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def fold(s):
+    """Lower case without accents, so "Rene Gomez" finds "Ren\u00e9 G\u00f3mez"."""
+    s = str(s).lower()
+    return s if s.isascii() else "".join(x for x in unicodedata.normalize("NFKD", s) if not unicodedata.combining(x))
+
+
 def norm_title(s):
-    s = re.sub(r"[^\w\s]", " ", str(s).lower())
+    s = re.sub(r"[^\w\s]", " ", fold(s))
     t = re.sub(r"\s+", " ", CORP.sub(" ", s)).strip()
     return t or re.sub(r"\s+", " ", s).strip()
 
@@ -134,6 +140,30 @@ def zone(name):
         return None
 
 
+EVERY = re.compile(r"^[1-9][0-9]{0,2}[dwmy]\Z")
+OFTEN = {"daily": "1d", "weekly": "1w", "fortnightly": "2w", "biweekly": "2w", "monthly": "1m", "quarterly": "3m", "yearly": "1y", "annually": "1y"}
+
+
+def every(v):
+    """How often a task comes back: 6w, "3 months", weekly."""
+    s = str(v).strip().lower()
+    m = re.match(r"^(?:every\s+)?(\d*)\s*(d|w|m|q|y|days?|weeks?|months?|quarters?|years?)$", s)
+    x = OFTEN.get(s) or (m and ("%d%s" % (int(m[1] or 1) * 3, "m") if m[2][0] == "q" else "%d%s" % (int(m[1] or 1), m[2][0])))
+    if not x or not EVERY.match(x):
+        raise CrmError("'%s' isn't a time between tasks; write 2w, 1m, 3m, 1y or \"every 6 weeks\"" % v)
+    return x
+
+
+def later(d, ev, day=None):
+    """The date one step on. A task for the 31st stays at the end of shorter months."""
+    n, u = int(ev[:-1]), ev[-1]
+    if u in "dw":
+        return d + timedelta(n * (7 if u == "w" else 1))
+    k = d.year * 12 + d.month - 1 + n * (12 if u == "y" else 1)
+    y, m = divmod(k, 12)
+    return date(y, m + 1, min(day or d.day, calendar.monthrange(y, m + 1)[1]))
+
+
 PLAIN = re.compile(r"^-?[0-9]{1,15}(\.[0-9]{1,6})?\Z")
 
 
@@ -198,8 +228,8 @@ def sound(e):
         return isinstance(e.get("kind"), str) and isinstance(e.get("text"), str) and ids("on")
     if op == "task":
         s = e.get("set") or {}
-        return vals("set") and ids("on") and all(isinstance(s[k], str) or (k != "title" and s[k] is None) for k in ("title", "due", "owner", "done") if k in s) \
-            and (not s.get("due") or real_day(s["due"])) and (not s.get("done") or real_day(s["done"]) or real_time(s["done"])) and set(s) <= {"title", "due", "owner", "done"}
+        return vals("set") and ids("on") and all(isinstance(s[k], str) or (k != "title" and s[k] is None) for k in ("title", "due", "owner", "done", "every") if k in s) \
+            and (not s.get("due") or real_day(s["due"])) and (not s.get("done") or real_day(s["done"]) or real_time(s["done"])) and (not s.get("every") or EVERY.match(s["every"])) and set(s) <= {"title", "due", "owner", "done", "every"}
     if op == "merge":
         return text(e.get("from")) and e["from"] != e["id"]
     if op == "undo":
@@ -618,7 +648,7 @@ class Crm:
         elif op == "task":
             if ev["id"] not in self.tasks and "title" not in (ev.get("set") or {}):
                 return
-            t = self.tasks.setdefault(ev["id"], {"id": ev["id"], "title": "", "due": None, "owner": None, "done": None,
+            t = self.tasks.setdefault(ev["id"], {"id": ev["id"], "title": "", "due": None, "owner": None, "done": None, "every": None,
                                                  "on": [], "created": at, "deleted": False, "src": ev.get("src")})
             t.update(ev.get("set") or {})
             if ev.get("on") is not None:
@@ -918,18 +948,31 @@ class Crm:
         return str(v)
 
     def search(self, text, limit=20):
-        words, res = str(text).lower().split(), []
+        words, res = fold(text).split(), []
+        num = re.sub(r"\D", "", str(text))
+        num = num.lstrip("0") if len(num) >= 7 and re.match(r"^[\d\s()+.x-]+$", str(text)) else None  # a phone number, however it is written
         for i, r in self.recs.items():
             if r["deleted"] or r["o"] not in self.objects:
                 continue
             fs = self.objects[r["o"]]["fields"]
-            t = self.title(i).lower()
-            hay = t + " " + " ".join(self.show(fs[k], v).lower() for k, v in r["f"].items() if k in fs)
-            if all(w in hay for w in words):
+            t = fold(self.title(i))
+            hay = t + " " + " ".join(fold(self.show(fs[k], v)) for k, v in r["f"].items() if k in fs)
+            if num and num in hay or all(w in hay for w in words):
                 res.append((0 if t == " ".join(words) else 1 if all(w in t for w in words) else 2, i, None))
         for i, a in self.acts.items():
-            if not a["deleted"] and all(w in a["text"].lower() for w in words):
+            if not a["deleted"] and all(w in fold(a["text"]) for w in words):
                 res.append((3, i, a["text"]))
+        if not res and len(text) > 3:  # nothing: a name spelled another way
+            q = " ".join(words)
+            m = difflib.SequenceMatcher(None, "", q)
+            for i, r in self.recs.items():
+                if not r["deleted"] and r["o"] in self.objects:
+                    t = norm_title(self.title(i))
+                    for x in {t} | ({w for w in t.split() if len(w) > 3} if len(words) == 1 else set()):
+                        m.set_seq1(x)
+                        if m.real_quick_ratio() > .78 and m.quick_ratio() > .78 and m.ratio() > .78:
+                            res.append((4 - m.ratio(), i, None))
+                            break
         res.sort(key=lambda x: (x[0], x[1]))
         return [(i, t) for _, i, t in res[:limit]]
 
@@ -1141,8 +1184,8 @@ class Crm:
             raise CrmError(str(x))
 
     KEYS = {"add": {"object", "set", "create_links", "on_match", "ext"}, "set": {"ref", "set", "create_links", "ext"},
-            "log": {"kind", "text", "on"}, "task": {"title", "due", "owner", "on"},
-            "done": {"ref"}, "reopen": {"ref"}, "edit_task": {"ref", "title", "due", "owner", "on"},
+            "log": {"kind", "text", "on"}, "task": {"title", "due", "owner", "on", "every"},
+            "done": {"ref"}, "reopen": {"ref"}, "edit_task": {"ref", "title", "due", "owner", "on", "every"},
             "delete": {"ref"}, "restore": {"ref"}, "merge": {"keep", "drop"}}
 
     def _run_one(self, op, ref, sub):
@@ -1314,7 +1357,8 @@ class Crm:
             if not str(op.get("title") or "").strip():
                 raise CrmError("a task needs a title")
             i = new_id("task")
-            self.emit("task", id=i, set={"title": op["title"].strip(), "due": when(op["due"]) if op.get("due") else None,
+            ev = {"every": every(op["every"])} if op.get("every") else {}
+            self.emit("task", id=i, set={**ev, "title": str(op["title"]).strip(), "due": when(op["due"]) if op.get("due") else later(self.today(), ev["every"]).isoformat() if ev else None,
                                          "owner": owner(op["owner"]) if op.get("owner") else self.who},
                       on=[ref(x) for x in as_list(op.get("on"))], src=src)
             return i, "task added"
@@ -1322,12 +1366,27 @@ class Crm:
             i = self.one_task(op.get("ref", ""))
             s = {"done": utc(datetime.now(timezone.utc)) if do == "done" else None} if do != "edit_task" else {}
             if op.get("title"):
-                s["title"] = op["title"]
+                s["title"] = str(op["title"])
+            if "every" in op:
+                s["every"] = every(op["every"]) if op["every"] else None
+            t = self.tasks[i]
+            if do == "done" and t["done"]:
+                return i, "already done"
             if "due" in op:
                 s["due"] = when(op["due"]) if op["due"] else None
             if op.get("owner"):
                 s["owner"] = owner(op["owner"])
             self.emit("task", id=i, set=s, on=[ref(x) for x in as_list(op["on"])] if "on" in op else None, src=src)
+            if do == "done" and t["every"]:
+                due = date.fromisoformat(t["due"]) if t["due"] else self.today()
+                day = due.day
+                while True:  # the next one that is still ahead
+                    due = later(due, t["every"], day)
+                    if due > self.today():
+                        break
+                n = new_id("task")
+                self.emit("task", id=n, set={"title": t["title"], "due": due.isoformat(), "owner": t["owner"], "every": t["every"]}, on=list(t["on"]), src=src)
+                self.notes.append("comes back %s (%s)" % (due.isoformat(), n))
             return i, {"done": "done", "reopen": "reopened", "edit_task": "updated"}[do]
         if do == "delete":
             x = str(op.get("ref", ""))
@@ -1521,7 +1580,7 @@ class Crm:
         CREATE TABLE records(id TEXT PRIMARY KEY, object TEXT, title TEXT);
         CREATE TABLE activities(id TEXT PRIMARY KEY, at TEXT, kind TEXT, text TEXT, by TEXT, source TEXT);
         CREATE TABLE activity_on(activity_id TEXT, record_id TEXT);
-        CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT, due TEXT, owner TEXT, done_at TEXT, created_at TEXT);
+        CREATE TABLE tasks(id TEXT PRIMARY KEY, title TEXT, due TEXT, owner TEXT, done_at TEXT, created_at TEXT, repeats TEXT);
         CREATE TABLE task_on(task_id TEXT, record_id TEXT);
         CREATE TABLE links(from_id TEXT, field TEXT, to_id TEXT);
         CREATE TABLE changes(at TEXT, by TEXT, record_id TEXT, field TEXT, old TEXT, new TEXT, tx TEXT, source TEXT);
@@ -1561,7 +1620,7 @@ class Crm:
         c.executemany("INSERT INTO activities VALUES(?,?,?,?,?,?)", [(a["id"], a["at"], a["kind"], a["text"], a["by"], a["src"]) for a in live])
         c.executemany("INSERT INTO activity_on VALUES(?,?)", [(a["id"], x) for a in live for x in a["on"]])
         live = [t for t in self.tasks.values() if not t["deleted"]]
-        c.executemany("INSERT INTO tasks VALUES(?,?,?,?,?,?)", [(t["id"], t["title"], t["due"], t["owner"], t["done"], t["created"]) for t in live])
+        c.executemany("INSERT INTO tasks VALUES(?,?,?,?,?,?,?)", [(t["id"], t["title"], t["due"], t["owner"], t["done"], t["created"], t["every"]) for t in live])
         c.executemany("INSERT INTO task_on VALUES(?,?)", [(t["id"], x) for t in live for x in t["on"]])
         c.executemany("INSERT INTO changes VALUES(?,?,?,?,?,?,?,?)",
                       [(a, b, i, f, cell(o), cell(n), tx, s) for a, b, i, f, o, n, tx, s in self.changes])
@@ -1799,7 +1858,7 @@ SQL tables: one per object above, with its fields as columns, plus id, created_a
 last_activity_at, and for a stage field S: S_since, S_kind (open/won/lost), S_p. Link columns hold ids; "many"
 fields hold JSON lists (use json_each). Also: records(id, object, title), links(from_id, field, to_id),
 activities(id, at, kind, text, by, source), activity_on(activity_id, record_id),
-tasks(id, title, due, owner, done_at, created_at), task_on(task_id, record_id),
+tasks(id, title, due, owner, done_at, created_at, repeats), task_on(task_id, record_id),
 changes(at, by, record_id, field, old, new, tx, source), external(record_id, system, external_id),
 syncs(system, at, cursor, note).""")
     for ru in c.rules:
@@ -1943,6 +2002,26 @@ def do_write(c, ops, dry=False):
     for n in c.notes:
         print("note: " + n)
     print("dry run: nothing written" if dry else "saved %s" % tx if tx else "nothing to change")
+
+
+def cmd_change(a, c):
+    o = c.obj(a.object)
+    _, rows, _ = c.select('SELECT id FROM "%s" WHERE (%s\n)' % (o, a.where), 10 ** 7)
+    if not rows:
+        return print("no %s matches that" % o)
+    c.bulk, n, bad = True, 0, []
+    for (i,) in rows:
+        try:
+            n += c.run([{"do": "set", "ref": i, "set": kv(a.fields), "source": a.source, "force": a.force}], quiet=True)[0][1] != "unchanged"
+        except CrmError as x:
+            bad.append("%s: %s" % (c.title(i), str(x).split("\n")[0]))
+    print("%d match, %d %s: %s%s" % (len(rows), n, "would change" if a.dry_run else "changed", ", ".join("'%s'" % c.title(i) for i, in rows[:8]), " and %d more" % (len(rows) - 8) if len(rows) > 8 else ""))
+    for x in bad[:10]:
+        print("  left alone, " + x)
+    if len(bad) > 10:
+        print("  and %d more left alone" % (len(bad) - 10))
+    tx = None if a.dry_run else c.commit()
+    print("dry run: nothing written" if a.dry_run else "saved %s (one undo reverses all of it)" % tx if tx else "nothing to change")
 
 
 def cmd_get(a, c):
@@ -2580,8 +2659,9 @@ def main(argv=None):
     cmd("add", "add a record: add contact name='Jo Li' email=jo@x.com", A("object"), A("fields", nargs="*"), SRC, F, DRY,
         A("--create-links", action="store_true", help="create linked records that don't exist yet"), A("--on-match", choices=["error", "skip", "fill", "update"], default="error"), A("--at"), EXT)
     cmd("set", "change a record: set jo@x.com title=CEO tags+=vip", A("ref"), A("fields", nargs="*"), EXT, SRC, F, DRY, A("--create-links", action="store_true"), A("--at"))
+    cmd("change", "change many records at once: change deal --where \"owner='sam'\" owner=ana --dry-run", A("object"), A("fields", nargs="+"), A("--where", required=True, help="SQL condition"), SRC, F, DRY)
     cmd("log", "log an activity: log call 'What was said' --on jo@x.com --on 'Big deal'", A("kind"), A("text"), A("--on", action="append", required=True), A("--at"), SRC, F, DRY)
-    cmd("task", "add a task: task 'Send quote' --due +3d --on jo@x.com", A("title"), A("--due"), A("--owner"), A("--on", action="append"), SRC, DRY)
+    cmd("task", "add a task: task 'Send quote' --due +3d --on jo@x.com", A("title"), A("--due"), A("--owner"), A("--every", help="brings it back when done: 2w, 1m, 3m, 1y"), A("--on", action="append"), SRC, DRY)
     cmd("done", "finish a task", A("ref"))
     cmd("batch", "many changes as one, from a JSON list (file or stdin)", A("file", nargs="?", default="-"), DRY)
     cmd("get", "one record with its links, tasks and activity", A("ref"), A("--limit", type=int, default=10), J)
@@ -2644,8 +2724,8 @@ def main(argv=None):
             raw = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8-sig").read()
         with folder_lock(root):
             c = Crm(root, a.who)
-            if a.cmd in ("schema", "undo", "import", "purge", "tick", "synced", "calls"):
-                {"calls": cmd_calls, "tick": cmd_tick, "synced": cmd_synced, "schema": cmd_schema, "undo": cmd_undo, "import": cmd_import, "purge": cmd_purge}[a.cmd](a, c)
+            if a.cmd in ("schema", "change", "undo", "import", "purge", "tick", "synced", "calls"):
+                {"calls": cmd_calls, "change": cmd_change, "tick": cmd_tick, "synced": cmd_synced, "schema": cmd_schema, "undo": cmd_undo, "import": cmd_import, "purge": cmd_purge}[a.cmd](a, c)
                 return 0
             g = lambda k: getattr(a, k, None)
             if a.cmd == "batch":
@@ -2655,7 +2735,7 @@ def main(argv=None):
                 ops = [{"add": lambda: {"object": a.object, "set": kv(a.fields), "create_links": a.create_links, "on_match": a.on_match},
                         "set": lambda: {"ref": a.ref, "set": kv(a.fields), "create_links": a.create_links},
                         "log": lambda: {"kind": a.kind, "text": a.text, "on": a.on},
-                        "task": lambda: {"title": a.title, "due": a.due, "owner": a.owner, "on": a.on},
+                        "task": lambda: {"title": a.title, "due": a.due, "owner": a.owner, "on": a.on, "every": a.every},
                         "merge": lambda: {"keep": a.keep, "drop": a.drop}}.get(a.cmd, lambda: {"ref": a.ref})()]
                 ops[0]["do"] = a.cmd
                 for k, v in (("source", g("source")), ("force", g("force")), ("at", g("at")), ("ext", g("ext"))):

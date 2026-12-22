@@ -782,6 +782,7 @@
               'div',
               {},
               t.title,
+              t.every ? el('small', {}, cap1(H.often(t.every))) : null,
               t.on.length
                 ? el(
                     'small',
@@ -1131,6 +1132,18 @@
                 acts.slice(0, 60).map(act),
                 acts.length ? null : el('p', { className: 'dim' }, 'Nothing logged yet'),
               ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  className: 'btn more',
+                  onclick: () => {
+                    change([{ do: 'delete', ref: i }], H.title(S, i) + ' deleted')
+                    g.close()
+                  },
+                },
+                'Delete',
+              ),
             ),
           )
           if (!g.contains(CAP)) g.append(CAP)
@@ -1249,13 +1262,16 @@
 
         // ---- say what happened
         function context(text) {
-          const words = [...new Set(text.toLowerCase().match(/[\p{L}\p{N}@.]{3,}/gu) || [])],
+          const words = [...new Set(H.fold(text).match(/[\p{L}\p{N}@.]{3,}/gu) || [])],
             T = H.times(S),
             all = H.live(S),
+            names = new Map(all.map((r) => [r.id, H.fold(H.title(S, r.id))])),
+            // a name heard or typed a little wrong: "Jonson" for "Johnson"
+            odd = words.filter((w) => w.length > 3 && ![...names.values()].some((t) => t.includes(w))),
             sc = (r) => {
-              const t = H.title(S, r.id).toLowerCase(),
-                h = t + ' ' + sub(r).toLowerCase() + ' ' + JSON.stringify(r.f).toLowerCase()
-              return words.reduce((n, w) => n + (t.includes(w) ? 4 : h.includes(w) ? 1 : 0), 0)
+              const t = names.get(r.id),
+                h = t + ' ' + H.fold(sub(r)) + ' ' + H.fold(JSON.stringify(r.f))
+              return words.reduce((n, w) => n + (t.includes(w) ? 4 : h.includes(w) ? 1 : 0), 0) + (odd.length && t.split(/[^\p{L}\p{N}]+/u).some((x) => x.length > 3 && odd.some((w) => H.near(w, x))) ? 3 : 0)
             }
           const hit = all
               .map((r) => [sc(r), r])
@@ -1323,7 +1339,8 @@ Operations:
 {"do":"set","ref":"<record id>","set":{"field":value}}   "field+" adds to a list field
 {"do":"add","object":"<object>","as":"x","set":{...}}   later operations can use "$x" as its id; link fields take record ids or "$x"
 {"do":"task","title":"...","due":"YYYY-MM-DD","on":["<record id>"]}
-{"do":"done","ref":"<task id>"}
+{"do":"done","ref":"<task id>"}   {"do":"edit_task","ref":"<task id>","due":"YYYY-MM-DD","title":"..."}   {"do":"delete","ref":"<id>"} hides a mistake
+A task that comes back takes "every": "6w", "1m" or "1y". Doing it makes the next one.
 Rules:
 - Use the ids given. Log a call on the person and on the open deal or job it was about. Before adding someone, check they aren't already listed.
 - Record only what was said. Change a stage, amount or date only if they said so. Never invent an email, number or date.
@@ -1417,7 +1434,7 @@ Rules:
             try {
               pend = H.run(
                 S,
-                out.ops.filter((x) => x && x.do && !Array.isArray(x)).map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, as }) => ({
+                out.ops.filter((x) => x && x.do && !Array.isArray(x)).map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, every, as }) => ({
                   do: d,
                   ref,
                   object,
@@ -1429,6 +1446,7 @@ Rules:
                   title,
                   due,
                   owner,
+                  every,
                   as,
                 })),
                 me(),

@@ -555,6 +555,39 @@ class Damage(Base):
         save(self.sf, "[1]")
         self.assertIn("JSON object", self.no(2, "schema", "apply", self.sf))
 
+    def test_tasks_that_come_back(self):
+        D = date.fromisoformat
+        self.assertEqual([crm.later(D(a), b, c).isoformat() for a, b, c in (("2026-01-31", "1m", None), ("2026-02-28", "1m", 31), ("2024-02-29", "1y", None), ("2026-11-15", "3m", None), ("2026-12-20", "6w", None))],
+                         ["2026-02-28", "2026-03-31", "2025-02-28", "2027-02-15", "2027-01-31"])
+        self.assertEqual([crm.every(x) for x in ("weekly", "every 6 weeks", "2 months", "quarter", "1Y")], ["1w", "6w", "2m", "3m", "1y"])
+        self.ok("add", "contact", "name=Ana")
+        self.ok("task", "Coffee", "--on", "Ana", "--due=-40d", "--every", "2w")
+        self.assertIn("comes back", self.ok("done", "Coffee"))
+        t = self.rows("SELECT * FROM tasks WHERE done_at IS NULL")
+        self.assertEqual(len(t), 1)
+        self.assertTrue(date.today() - timedelta(1) < D(t[0]["due"]) <= date.today() + timedelta(15))
+        self.ok("undo")
+        self.assertEqual(len(self.rows("SELECT * FROM tasks")), 1)
+        self.no(2, "task", "x", "--every", "sometimes")
+
+    def test_changing_many_at_once(self):
+        self.batch(*[{"do": "add", "object": "deal", "set": {"name": "D%d" % i, "amount": i}} for i in range(20)])
+        self.assertIn("10 would change", self.ok("change", "deal", "--where", "amount>=10", "problem=slow", "--dry-run"))
+        self.assertIn("10 changed", self.ok("change", "deal", "--where", "amount>=10", "problem=slow"))
+        self.assertIn("left alone", self.ok("change", "deal", "--where", "amount<3", "stage=lost"))
+        self.ok("undo")
+        self.assertEqual(self.rows("SELECT count(*) n FROM deal WHERE problem='slow'"), [{"n": 0}])
+
+    def test_finding_people_however_they_are_spelled(self):
+        self.ok("add", "contact", "name=Ren\u00e9e G\u00f3mez", "phone=+1 415 555 0100")
+        self.ok("add", "company", "name=Johnson Roofing")
+        for q in ("renee gomez", "Ren\u00e9e", "(415) 555-0100", "415-555-0100"):
+            self.assertIn("G\u00f3mez", self.ok("find", q), q)
+        for q in ("jonson roofing", "Jonson"):
+            self.assertIn("Johnson", self.ok("find", q), q)
+        self.assertIn("G\u00f3mez", self.ok("get", "Renee Gomez"))
+        self.assertIn("nothing", self.ok("find", "zebra"))
+
     def test_runaway_query_and_far_dates(self):
         c = crm.Crm(self.d)
         old, crm.time.monotonic, n = crm.time.monotonic, lambda: next(ticks), 0
