@@ -4,7 +4,7 @@ Rendering makes one self-contained HTML file: no network, no libraries, no build
 Everything from the CRM is put on the page as text, never as markup.
 Standard library only.
 """
-import json, os, re
+import collections, json, os, re
 
 TYPES = {
     "metrics": "items: [{label, sql (one number), format, good_when}]",
@@ -132,6 +132,58 @@ def build(c, m, spec, params):
     if errs:
         raise Err("the view doesn't work yet:\n  - " + "\n  - ".join(errs))
     return out
+
+
+def follow(c, old, m):
+    """After a design change, saved views that named what was renamed are put right. Others that broke are named."""
+    d = os.path.join(c.root, "views")
+    objs, fields = {}, {}
+    for o, x in c.objects.items():
+        o1 = next((w for w in m.as_list(x.get("was")) if w in old.objects), None)
+        if o1 and o not in old.objects:
+            objs[o1] = o
+        before = old.objects.get(o1 or o, {}).get("fields", {})
+        for f, y in x["fields"].items():
+            f1 = next((w for w in m.as_list(y.get("was")) if w in before), None)
+            if f1 and f not in before:
+                for end in ("", "_since", "_kind", "_p"):
+                    fields.setdefault(o1 or o, {})[f1 + end] = f + end
+    fix = re.compile(r"'(?:[^']|'')*'|\b[a-z][a-z0-9_]*\b")
+
+    def swap(q):
+        names = dict(objs)
+        for o, x in fields.items():  # only the fields of objects this query is about
+            if re.search(r"\b%s\b" % o, q):
+                names.update(x)
+        return fix.sub(lambda k: names.get(k[0], k[0]), q)
+
+    def works(spec):
+        for q in [b.get("sql") for b in spec["blocks"]] + [i.get("sql") for b in spec["blocks"] for i in b.get("items") or []]:
+            if q:
+                c.select(q, 1, collections.defaultdict(str, {k: "" for k in re.findall(r":([a-z_]+)", q)}))
+        for b in spec["blocks"]:
+            if b.get("object"):
+                c.obj(b["object"])
+        return True
+
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not f.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(d, f), encoding="utf-8-sig") as h:
+                spec = json.load(h)
+            works(spec)
+        except m.CrmError:
+            new = dict(spec, blocks=[dict(b, **{k: objs.get(b[k], b[k]) if k == "object" else swap(b[k]) for k in ("sql", "object") if b.get(k)},
+                                          **({"items": [dict(i, sql=swap(i["sql"])) if i.get("sql") else i for i in b["items"]]} if b.get("items") else {})) for b in spec["blocks"]])
+            try:
+                works(new)
+                m.write_json(os.path.join(d, f), new)
+                print("the '%s' view now uses the new names" % f[:-5])
+            except m.CrmError as x:
+                print("note: the '%s' view no longer works: %s" % (f[:-5], x))
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            print("note: the '%s' view can't be read" % f[:-5])
 
 
 def cmd_view(a, c, m):

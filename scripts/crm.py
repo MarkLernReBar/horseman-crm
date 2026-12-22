@@ -1053,8 +1053,9 @@ class Crm:
                             raise ValueError("'%s' matches %d records; use an id: %s" % (
                                 x, len(h), "; ".join(self.describe(i) for i in h[:5])))
                         if not h and not create:
-                            raise ValueError("no %s '%s' yet. Add it first, or allow creating links" % (
-                                " or ".join(as_list(d["to"])), x))
+                            near = [i for i, _ in self.search(x, 30) if i in self.recs and self.recs[i]["o"] in as_list(d["to"])] if not self.bulk and len(str(x)) > 2 else []
+                            raise ValueError("no %s '%s' yet. %sadd it, or allow creating links" % (
+                                " or ".join(as_list(d["to"])), x, "Did you mean %s? If not, " % " or ".join("'%s'" % self.title(i) for i in near[:3]) if near else "First "))
                         if not h and re.match(r"^\$", str(x)):
                             raise ValueError("'%s' was not defined earlier in this batch" % x)
                         vals2.append(h[0] if h else ("new", as_list(d["to"])[0], str(x).strip()))
@@ -1093,6 +1094,13 @@ class Crm:
         i = new_id(o)
         vals = {self.objects[o]["title"]: text}
         for fn, d in self.objects[o]["fields"].items():
+            if "default" in d:
+                try:
+                    vals[fn] = [self.coerce_one(d, x) for x in as_list(d["default"])] if d.get("many") else self.coerce_one(d, d["default"])
+                except ValueError:
+                    pass
+            if d["type"] == "stage":
+                vals.setdefault(fn, d["options"][0]["name"])
             if d.get("unique") and d["type"] in ("email", "domain"):
                 try:
                     vals[fn] = [self.coerce_one(d, text)] if d.get("many") else self.coerce_one(d, text)
@@ -1687,6 +1695,9 @@ class Crm:
             return date.fromisoformat(ts)
         return datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(self.tz).date()
 
+    def local_time(self, ts):
+        return str(self.local_day(ts)) if len(ts) == 10 else datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(self.tz).strftime("%Y-%m-%d %H:%M")
+
     def ago(self, ts):
         d = self.local_day(ts)
         return (self.today() - d).days if d else None
@@ -1711,10 +1722,8 @@ def dump(x):
 
 
 def csv_safe(v):
-    """A spreadsheet runs a cell that starts with = or @ as a formula. Quote it."""
-    if isinstance(v, str) and (v[:1] in "=@\t\r" and v or (v[:1] in "+-" and not re.match(r"^[+-][\d\s().x-]+$", v))):
-        return "'" + v
-    return v
+    """A spreadsheet runs a cell that starts with one of these. Plain numbers and phone numbers can stay as they are."""
+    return "'" + v if v and v[0] in "=+-@\t\r" and not re.match(r"^[+-][\d\s().x-]*\d$", v) else v
 
 
 # ---------------------------------------------------------------- commands
@@ -1948,7 +1957,18 @@ def cmd_schema(a, c):
         evs = [e for t in c.txs.values() for e in t["events"] if e["op"] == "schema"]
         if not evs:
             raise CrmError("the schema has never been changed")
-        new = max(evs, key=lambda e: e["t"])["old"]
+        new = json.loads(json.dumps(max(evs, key=lambda e: e["t"])["old"]))
+        for o, x in c.objects.items():  # what was renamed since is renamed back, so nothing entered in between is lost
+            o1 = o if o in new["objects"] else next((w for w in as_list(x.get("was")) if w in new["objects"]), None)
+            if not o1:
+                continue
+            y = new["objects"][o1]
+            if o1 != o and o not in as_list(y.get("was")):
+                y["was"] = as_list(y.get("was")) + [o]
+            for f, d in x["fields"].items():
+                f1 = next((w for w in as_list(d.get("was")) if w in y["fields"]), None)
+                if f not in y["fields"] and f1 and f not in as_list(y["fields"][f1].get("was")):
+                    y["fields"][f1]["was"] = as_list(y["fields"][f1].get("was")) + [f]
     elif not a.file:
         raise CrmError("give the new schema file")
     else:
@@ -1978,6 +1998,7 @@ def cmd_schema(a, c):
     c.commit()
     write_json(os.path.join(c.root, "crm.json"), new)
     print("applied")
+    views().follow(Crm(c.root, c.who), c, sys.modules[__name__])
 
 
 def kv(pairs):
@@ -2340,8 +2361,8 @@ def tx_text(c, tx):
         n = "'%s'" % c.title(i) if i in c.recs else i
         if op == "put":
             L.append("%s %s: %s" % ("add" if e.get("o") else "set", n, ", ".join(
-                ["%s=%s" % (k, c.title(v) if v in c.recs else v) if not isinstance(v, list) else "%s=[%d]" % (k, len(v)) for k, v in (e.get("set") or {}).items()] +
-                ["%s+=%s" % (k, v) for k, v in (e.get("add") or {}).items()] + ["%s-=%s" % (k, v) for k, v in (e.get("rm") or {}).items()])))
+                ["%s=%s" % (k, c.title(v) if v in c.recs else v) if not isinstance(v, list) else "%s=%s" % (k, "; ".join(c.title(x) if x in c.recs else str(x) for x in v)) for k, v in (e.get("set") or {}).items()] +
+                ["%s%s=%s" % (k, w, "; ".join(c.title(x) if x in c.recs else str(x) for x in as_list(v))) for w, y in (("+", "add"), ("-", "rm")) for k, v in (e.get(y) or {}).items()])))
         elif op == "act":
             L.append("log %s: %s" % (e["kind"], e["text"][:80]))
         elif op == "task":
@@ -2355,7 +2376,7 @@ def tx_text(c, tx):
 def cmd_recent(a, c):
     for tid, tx in sorted(c.txs.items(), key=lambda x: x[1]["t"], reverse=True)[:a.limit]:
         L = tx_text(c, tx)
-        print("%s  %s  %s%s" % (tid, tx["t"][:16].replace("T", " "), tx["w"], "  (undone)" if tid in c.undone else ""))
+        print("%s  %s  %s%s" % (tid, c.local_time(tx["t"]), tx["w"], "  (undone)" if tid in c.undone else ""))
         for x in L[:4]:
             print("    " + x[:200])
         if len(L) > 4:
@@ -2366,7 +2387,7 @@ def cmd_history(a, c):
     i = c.one(a.ref)
     rows = [(at, by, f, o, n, s) for at, by, x, f, o, n, _, s in c.changes if c._final(x) == i]
     nm = lambda v: c.title(v) if isinstance(v, str) and v in c.recs else v
-    print(table(["when (UTC)", "who", "field", "from", "to", "source"], [[r[0][:16].replace("T", " "), r[1], r[2], nm(r[3]), nm(r[4]), r[5]] for r in rows]))
+    print(table(["when", "who", "field", "from", "to", "source"], [[c.local_time(r[0]), r[1], r[2], nm(r[3]), nm(r[4]), r[5]] for r in rows]))
 
 
 def cmd_undo(a, c):
@@ -2476,7 +2497,7 @@ def cmd_learn(a, c):
 def cmd_synced(a, c):
     if not a.system:
         for k, v in c.syncs.items():
-            print("%s  last pull %s by %s%s%s" % (k, v["at"][:16].replace("T", " "), v["by"], "  cursor " + v["cursor"] if v["cursor"] else "", "  " + v["note"] if v["note"] else ""))
+            print("%s  last pull %s by %s%s%s" % (k, c.local_time(v["at"]), v["by"], "  cursor " + v["cursor"] if v["cursor"] else "", "  " + v["note"] if v["note"] else ""))
         if not c.syncs:
             print("nothing has been pulled yet")
         return
@@ -2510,17 +2531,26 @@ def cmd_export(a, c):
         with open(a.to, "w", encoding="utf-8") as f:
             json.dump(x, f, ensure_ascii=False, indent=1)
         return print("wrote " + a.to)
-    o = c.obj(a.what)
-    fs = c.objects[o]["fields"]
-    k = 0
+    if a.what in ("activities", "tasks"):
+        names = lambda x: csv_safe("; ".join(c.title(i) for i in x["on"]))
+        keys = ("at", "kind", "text", "by") if a.what == "activities" else ("title", "due", "owner", "done", "every")
+        head, rows = ["id", *keys, "about"], [[x["id"]] + [csv_safe(str(x[k] or "")) for k in keys] + [names(x)] for x in (c.acts if a.what == "activities" else c.tasks).values() if not x["deleted"]]
+    else:
+        o = c.obj(a.what)
+        fs, calc = c.objects[o]["fields"], {}
+        fm = [f for f, d in fs.items() if d["type"] == "formula"]
+        if fm:
+            _, got, _ = c.select('SELECT id, %s FROM "%s"' % (", ".join('"%s"' % f for f in fm), o), 10 ** 7)
+            calc = {g[0]: dict(zip(fm, g[1:])) for g in got}
+
+        def cell(i, r, f, d):
+            v = calc[i][f] if d["type"] == "formula" else r["f"].get(f)
+            return csv_safe("; ".join(c.show(d, x) if d["type"] in ("link", "bool") else str(x) for x in as_list(v)))
+        head = ["id", *fs, "created_at"]
+        rows = [[i] + [cell(i, r, f, d) for f, d in fs.items()] + [r["created"]] for i, r in c.recs.items() if r["o"] == o and not r["deleted"]]
     with open(a.to, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["id"] + list(fs) + ["created_at"])
-        for i, r in c.recs.items():
-            if r["o"] == o and not r["deleted"]:
-                k += 1
-                w.writerow([i] + [csv_safe("; ".join(c.show(d, x) if d["type"] == "link" else str(x) for x in as_list(r["f"].get(g)))) for g, d in fs.items()] + [r["created"]])
-    print("wrote %d %s records to %s" % (k, o, a.to))
+        csv.writer(f).writerows([head] + rows)
+    print("wrote %d %s to %s" % (len(rows), a.what if a.what in ("activities", "tasks") else o + " records", a.to))
 
 
 def load_calls(c, now=None):
@@ -2577,7 +2607,7 @@ def cmd_calls(a, c):
     if a.json:
         return dump(xs)
     for x in xs:
-        print("%s  %s  with %s  [%s]" % (x["at"][:16].replace("T", " ") + "Z", x["title"], ", ".join(c.title(i) for i in x["with"]), x["id"]))
+        print("%s  %s  with %s  [%s]" % (c.local_time(c.when(x["at"])), x["title"], ", ".join(c.title(i) for i in x["with"]), x["id"]))
         for k in ("goal", "last", "owed", "ask", "watch"):
             for v in as_list(x.get(k)):
                 print("    %-5s %s" % (k, v))

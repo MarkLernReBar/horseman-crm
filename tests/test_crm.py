@@ -570,6 +570,23 @@ class Damage(Base):
         self.assertEqual(len(self.rows("SELECT * FROM tasks")), 1)
         self.no(2, "task", "x", "--every", "sometimes")
 
+    def test_views_follow_a_rename_and_back(self):
+        def ren(s):
+            f = s["objects"]["deal"]["fields"]
+            f["phase"], f["worth"] = dict(f.pop("stage"), was=["stage"]), dict(f.pop("amount"), was=["amount"])
+            s["objects"]["deal"]["value"] = "worth"
+            for x in f["phase"]["options"]:
+                if x.get("needs"):
+                    x["needs"] = ["worth" if n == "amount" else n for n in crm.as_list(x["needs"])]
+            s["objects"]["opportunity"] = dict(s["objects"].pop("deal"), was=["deal"])
+        self.ok("add", "deal", "name=Big", "amount=5")
+        self.assertIn("'overview' view now uses", self.edit_schema(ren))
+        self.ok("view", "overview")
+        self.ok("set", "Big", "worth=9")
+        self.assertIn("'overview' view now uses", self.ok("schema", "revert", "--confirm"))
+        self.ok("view", "overview")
+        self.assertEqual(self.rows("SELECT amount FROM deal"), [{"amount": 9}])
+
     def test_changing_many_at_once(self):
         self.batch(*[{"do": "add", "object": "deal", "set": {"name": "D%d" % i, "amount": i}} for i in range(20)])
         self.assertIn("10 would change", self.ok("change", "deal", "--where", "amount>=10", "problem=slow", "--dry-run"))
@@ -683,6 +700,30 @@ class Import(Base):
             self.assertIn("0 added", self.imp(ob, x, "--sheet", sheet, map=m))
         self.assertIn("Blue & gold", self.ok("get", "Ana Ruiz"))
         self.assertEqual(self.rows("SELECT title FROM tasks WHERE done_at IS NULL"), [{"title": "Send quote"}])
+
+    def test_out_and_back_in(self):
+        """What export writes, import reads back the same."""
+        self.batch({"do": "add", "object": "company", "as": "a", "set": {"name": "=Acme, \"Inc\"", "domain": "acme.com", "size": 12}}, {"do": "add", "object": "company", "set": {"name": "-Dash\u00e9\nTwo", "fit": "strong"}},
+                   {"do": "add", "object": "contact", "as": "c", "set": {"name": "@ana", "email": ["a@x.com", "b@x.com"], "phone": "+1 415 555 0100", "company": "$a"}},
+                   {"do": "add", "object": "deal", "set": {"name": "Big", "amount": -12.5, "stage": "won", "company": "$a", "contacts": ["$c"], "close_date": "2026-01-02"}},
+                   {"do": "log", "kind": "call", "at": "2026-01-02 10:00", "text": "=1+1 said", "on": ["$c"]}, {"do": "task", "title": "+call", "every": "1m", "due": "2099-01-01", "on": ["$c"]})
+        there, q = self.d, {}
+        for o in ("company", "contact", "deal", "activities", "tasks"):
+            self.ok("export", o, os.path.join(self.tmp, o + ".csv"))
+            self.assertNotIn("'\n", read(os.path.join(self.tmp, o + ".csv")))
+        self.assertIn(",,", read(os.path.join(self.tmp, "company.csv")))
+        ask = ["SELECT name, domain, size, fit FROM company ORDER BY name", "SELECT c.name, email, phone, o.name co FROM contact c JOIN company o ON o.id=c.company", "SELECT name, amount, stage, close_date FROM deal",
+               "SELECT at, kind, text FROM activities", "SELECT title, due FROM tasks", "SELECT field, count(*) n FROM links GROUP BY 1"]
+        want = [self.rows(x) for x in ask]
+        self.d = os.path.join(self.tmp, "again")
+        self.ok("init", "--schema", self.sf)
+        for o in ("company", "contact", "deal", "activities", "tasks"):
+            f = os.path.join(self.tmp, o + ".csv")
+            m = {h: h for h in read(f, "utf-8-sig").split("\n")[0].strip().split(",") if h not in ("id", "created_at", "by", "every", "about")}
+            m.update({"about": "on"} if o in ("activities", "tasks") else {"created_at": "@at"})
+            self.imp(o, f, map=m)
+        self.assertEqual([self.rows(x) for x in ask], want)
+        self.d = there
 
     def test_ugly_files(self):
         f = os.path.join(self.tmp, "a.csv")

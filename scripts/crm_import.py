@@ -172,7 +172,8 @@ def read_table(path, sheet, Err):
         h = re.sub(r"\s+", " ", h).strip()
         seen[h] += 1
         heads.append("%s (%d)" % (h, seen[h]) if h and seen[h] > 1 else h)
-    rows = [(n, {h: r[i].strip() if i < len(r) else "" for i, h in enumerate(heads) if h}) for n, r in grid[start + 1:]]
+    bare = lambda v: v[1:] if v[:1] == "'" and v[1:2] and v[1] in "=+-@" else v  # the quote that keeps a cell from running as a formula
+    rows = [(n, {h: bare(r[i].strip()) if i < len(r) else "" for i, h in enumerate(heads) if h}) for n, r in grid[start + 1:]]
     return [h for h in heads if h], rows, sheets
 
 
