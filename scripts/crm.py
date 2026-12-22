@@ -1674,7 +1674,7 @@ class Crm:
                 raise CrmError("only SELECT queries run here; changes go through add, set, log and batch")
             raise CrmError("SQL: %s. Run 'schema show' for tables and columns." % m)
         finally:
-            c.set_authorizer(None)
+            c.set_authorizer(lambda *x: sqlite3.SQLITE_OK)  # None only lifts it from Python 3.11 on
             c.set_progress_handler(None, 0)
 
     # ---- time

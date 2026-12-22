@@ -41,7 +41,10 @@ class Base(unittest.TestCase):
         self.ok("init", "--schema", self.sf)
 
     def tearDown(self):
-        shutil.rmtree(self.tmp)
+        def unlock(fn, p, _):  # git makes its files read-only, and Windows won't delete those
+            os.chmod(p, 0o700)
+            fn(p)
+        shutil.rmtree(self.tmp, onerror=unlock)
 
     def run_(self, *a, stdin=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith("CRM_")}
