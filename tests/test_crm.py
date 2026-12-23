@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s tests"""
-import glob, importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+import csv, glob, importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
 from datetime import date, timedelta
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin")
@@ -776,6 +776,73 @@ class Import(Base):
             self.assertIn("0 added", self.imp(ob, x, "--sheet", sheet, map=m))
         self.assertIn("Blue & gold", self.ok("get", "Ana Ruiz"))
         self.assertEqual(self.rows("SELECT title FROM tasks WHERE done_at IS NULL"), [{"title": "Send quote"}])
+
+    def moving(self, o, heads, *rows, fix=None):
+        """Look at an old CRM's file, decide what the draft leaves open, bring it in. Returns the look and the map."""
+        f = os.path.join(self.tmp, "x.csv")
+        with open(f, "w", newline="", encoding="utf-8") as h:
+            csv.writer(h).writerows([heads.split("|")] + [r.split("|") for r in rows])
+        look = self.ok("import", o, f)
+        m = json.loads(look.split("draft map:")[1])
+        for h, vs in (fix or {}).items():
+            m[h]["values"].update(vs)
+        out = self.imp(o, f, map=m)
+        self.assertIn(" 0 not imported", out)
+        self.assertIn("0 added, 0 updated", self.imp(o, f, map=m))
+        return look, m, out
+
+    def test_moving_from_pipedrive(self):
+        look, _, _ = self.moving("company", "Organization - ID|Organization - Name|Organization - Website|Organization - Organization created", "11|Phyllis & Cie|https://phyllis.com|2024-03-01 09:12:00", "12|MoveEr||")
+        self.assertIn("Pipedrive export of organizations", look)
+        self.moving("contact", "Person - ID|Person - Name|Person - Organization|Person - Organization ID|Person - Email - Work|Person - Email - Home|Person - Phone - Mobile",
+                    "101|Phyllis Yang|Phyllis & Cie|11|p@phyllis.com|p@home.com|+14155550101", "102|Tony Turner|MoveEr|12||tony@x.com|")
+        self.assertEqual(self.rows("SELECT c.email, o.name FROM contact c JOIN company o ON o.id=c.company ORDER BY 2"), [{"email": '["tony@x.com"]', "name": "MoveEr"}, {"email": '["p@phyllis.com", "p@home.com"]', "name": "Phyllis & Cie"}])
+        look, m, _ = self.moving("deal", "Deal - ID|Deal - Title|Deal - Value|Deal - Currency|Deal - Stage|Deal - Status|Deal - Organization|Deal - Organization ID|Deal - Contact person ID|Deal - Expected close date|Deal - Won time|Deal - Lost time",
+                                 "1|Open one|16000|USD|Proposal Made|Open|Phyllis & Cie|11|101|2027-01-20||", "2|Won one|30000|USD|Negotiations|Won|MoveEr|12|102|2026-01-16|2026-01-10 12:00:00|", "3|Lost one|9000|USD|Qualified|Lost|MoveEr|12|102|||2026-03-10 12:00:00", "4|No price||USD|Proposal Made|Open|MoveEr|12||||",
+                                 fix={"Deal - Stage": {"Proposal Made": "proposal"}})
+        self.assertEqual(m["Deal - Stage"]["values"]["Qualified"], "")  # only stages that open deals sit in need deciding
+        self.assertEqual(self.rows("SELECT d.name, stage, amount, close_date, o.name co FROM deal d JOIN company o ON o.id=d.company ORDER BY d.name"), [
+            {"name": "Lost one", "stage": "lost", "amount": 9000, "close_date": "2026-03-10", "co": "MoveEr"}, {"name": "No price", "stage": "proposal", "amount": None, "close_date": None, "co": "MoveEr"},
+            {"name": "Open one", "stage": "proposal", "amount": 16000, "close_date": "2027-01-20", "co": "Phyllis & Cie"}, {"name": "Won one", "stage": "won", "amount": 30000, "close_date": "2026-01-10", "co": "MoveEr"}])
+        act = ("Activity - ID|Activity - Done|Activity - Subject|Activity - Type|Activity - Due date|Activity - Note|Activity - Deal ID|Activity - Contact person", "900|Done|Intro|Call|2026-10-05|<p>Went well</p>|1|Phyllis Yang", "901|To do|Send contract|Task|2099-01-16||1|Phyllis Yang")
+        self.assertIn("Import it twice", self.moving("activities", *act)[0])
+        self.moving("tasks", *act)
+        self.assertEqual(self.rows("SELECT kind, text, at FROM activities"), [{"kind": "call", "text": "Intro: Went well", "at": "2026-10-05"}])
+        self.assertEqual(self.rows("SELECT title, due, done_at FROM tasks"), [{"title": "Send contract", "due": "2099-01-16", "done_at": None}])
+        self.moving("activities", "Note - ID|Note - Content|Note - Add time|Note - Deal|Note - Person", "5|<div>Likes blue</div>|2026-10-06 10:00:00|Open one|")  # names, where there are no ids
+        self.assertIn("Likes blue", self.ok("get", "Open one"))
+        f = os.path.join(self.tmp, "x.csv")
+        self.assertIn("not company records", self.ok("import", "company", f))
+        save(f, "Deal - Title,Deal - Value,Deal - Currency\nEuro,5,EUR\n")
+        m = json.loads(self.ok("import", "deal", f).split("draft map:")[1])
+        self.assertIn("EUR but this CRM keeps USD", self.imp("deal", f, map=m))  # never read as dollars
+
+    def test_moving_from_zoho(self):
+        self.moving("company", "Record Id|Account Owner|Account Owner.id|Account Name|Website|Employees", "zcrm_1|Ana|zcrm_9|Acme Oy|acme.com|50")
+        self.moving("contact", "Record Id|Contact Owner.id|Contact Owner|First Name|Last Name|Account Name.id|Account Name|Email|Title", "zcrm_2|zcrm_9|Ana|Mia|Berg|zcrm_1|Acme Oy|mia@acme.com|CFO")
+        look, m, _ = self.moving("deal", "Record Id|Deal Owner.id|Deal Owner|Amount|Deal Name|Closing Date|Account Name.id|Account Name|Stage|Contact Name.id|Contact Name|Created Time", "zcrm_3|zcrm_9|Ana|42000|Rollout|2027-02-01|zcrm_1|Acme Oy|Closed Lost to Competition|zcrm_2|Mia Berg|2026-03-02 09:12:00")
+        self.assertIn("Zoho CRM export of deals", look)
+        self.assertEqual(self.rows("SELECT d.name, d.stage, o.name co, o.size, d.close_date FROM deal d JOIN company o ON o.id=d.company"), [{"name": "Rollout", "stage": "lost", "co": "Acme Oy", "size": 50, "close_date": "2027-02-01"}])
+        self.assertEqual(self.rows("SELECT r.title FROM links l JOIN records r ON r.id=l.to_id WHERE field='contacts'"), [{"title": "Mia Berg"}])
+
+    def test_moving_from_salesforce(self):
+        out = self.moving("company", "Id|IsDeleted|Name|Website|NumberOfEmployees|OwnerId|CreatedDate", "001A|0|Bolt|http://bolt.com|20|005|2024-03-01T09:12:00.000Z", "001B|1|Gone||||")[2]
+        self.assertIn("1 left out by @skip", out)
+        self.moving("contact", "Id|AccountId|LastName|FirstName|Email|OwnerId", "003A|001A|Diaz|Leo|leo@bolt.com|005")
+        self.moving("deal", "Id|AccountId|Name|StageName|Amount|CloseDate|OwnerId", "006A|001A|Bolt deal|Closed Won|5000|2026-05-01|005")
+        task = ("Id|WhoId|WhatId|Subject|ActivityDate|Status|Description", "00T1|003A|006A|Call Leo|2026-04-01|Completed|Spoke", "00T2|003A|006A|Send terms|2099-04-01|Not Started|")
+        self.moving("activities", *task)
+        self.moving("tasks", *task)
+        self.assertEqual(self.rows("SELECT stage, close_date FROM deal"), [{"stage": "won", "close_date": "2026-05-01"}])
+        self.assertIn("Call Leo: Spoke", self.ok("get", "Bolt deal"))
+        self.assertEqual(self.rows("SELECT title, done_at FROM tasks"), [{"title": "Send terms", "done_at": None}])
+
+    def test_owners_who_are_not_here(self):
+        self.edit_schema(lambda s: s.update(people=[{"id": "me", "name": "Ana Ruiz"}]))
+        f = os.path.join(self.tmp, "x.csv")
+        save(f, "Company,Owner\nAcme,Ana Ruiz\nBolt,Left Long Ago\n")
+        m = json.loads(self.ok("import", "company", f).split("draft map:")[1])
+        self.assertEqual(m["Owner"]["values"], {"Ana Ruiz": "me", "Left Long Ago": "?"})
 
     def test_out_and_back_in(self):
         """What export writes, import reads back the same."""

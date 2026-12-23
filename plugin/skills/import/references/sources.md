@@ -9,13 +9,18 @@ associations*, CSV. Associated records come as an ids column and a names column;
 as it is. Deal stages may export as internal names or labels. Notes, calls, meetings and tasks are separate exports.
 
 **Salesforce.** Data Export in Setup gives a zip with one CSV per object. Ids are 18 characters: map them to
-`"@id:salesforce"`. `AccountId` and `OwnerId` are ids, not names. Leads and Contacts are separate; people in both
+`"@id:salesforce"`, which the draft does. `AccountId` and `OwnerId` are ids, not names. `User.csv` says who each owner is: map `OwnerId`
+to `owner` with `values` if owners matter. Leads and Contacts are separate; people in both
 share an email, so import Contacts first and Leads after with the default matching. `OpportunityContactRole.csv` holds
 who is on each deal.
 
-**Pipedrive.** Export from each list, or everything from the export settings. A person can have several emails in separate
-columns; map them all to `email`. Lost deals keep their last stage, with *Status* saying lost: put Status first in the map, as
-`{"field": "stage", "values": {"open": "", "won": "won", "lost": "lost"}}`, then Stage. The first one that says something wins.
+**Pipedrive.** Export organizations, people, deals, activities and notes, each as CSV, from the export settings. If the export
+offers a choice of columns, take the ID ones: without them, records are tied together by name. Columns come out as `Deal - Title`. A person's several emails are in separate
+columns, all mapped to `email`. A closed deal keeps its last open stage, with *Status* saying won or lost, so the draft puts Status before Stage and
+*Won time* before *Expected close date*. In both pairs the first one that says something wins.
+
+**Zoho CRM.** Export each module as CSV: Accounts, Contacts, Deals. *Record Id* is the record's own id, and each linked record has a name
+column and an `.id` column, such as *Account Name.id*. The draft uses the ids. Zoho has several kinds of lost ("Closed Lost to Competition"); all go to the lost stage.
 
 **Attio, Airtable, Notion.** Export each table or view as CSV. Linked records come out as names. The link
 Notion puts after each name is dropped by itself. Multi-select values are separated by commas: add `"split": ","`.

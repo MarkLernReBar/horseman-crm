@@ -52,7 +52,7 @@ It needs Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
 | `crm` | Every day: look up, add, log, follow up, ask |
 | `capture` | Logging recorded calls, email and calendar |
 | `connect` | Tying in other systems and keeping them in step |
-| `import` | Moving in from HubSpot, Salesforce or a messy Excel sheet, with the notes, calls and tasks, and out again |
+| `import` | Moving in from HubSpot, Salesforce, Pipedrive, Zoho or a messy Excel sheet, with the notes, calls and tasks, and out again |
 | `view` | Boards, dashboards, pages and anything else to look at |
 | `grow` | A real database when it gets big, and the right tool for forms, sequences, routing, permissions and signatures |
 | `extend` | Rules, calculated fields, scores, playbooks, and reviewing its own design |
