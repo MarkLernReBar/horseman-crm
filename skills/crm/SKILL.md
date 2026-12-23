@@ -18,8 +18,9 @@ that writes.
 ## Start
 
 1. Find the folder: a `crm.json` in the working folder, in a `crm` folder inside it, or in a folder
-   the user has connected. None there? Look for their CRM page among their artifacts and use horseman-crm:live to bring it
-   here and send it back. No CRM at all? Offer to make one from their inbox (horseman-crm:start).
+   the user has connected. None there? It may live on a page: look among their artifacts, and use horseman-crm:live to bring it
+   here and send it back. Or in a database: if Supabase or another Postgres is connected, look for a `crm._events` table in the active projects, and use horseman-crm:grow, "Every time".
+   An earlier chat may have built one and never saved it; say so and rebuild it from that chat. No CRM at all? Offer to make one from their inbox (horseman-crm:start).
 2. Run the script. In these skills `crm.py` means:
    `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py" <command> --dir <CRM folder>`
    If the folder is on the user's computer and commands there run in a different place from this

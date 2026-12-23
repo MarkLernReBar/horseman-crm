@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -2772,7 +2772,7 @@ def main(argv=None):
         A("--limit", type=int, default=60), J)
     cmd("cloud", "keep a live page in step: in <files>, out, sent, status", A("action", choices=["in", "out", "sent", "status"]), A("files", nargs="*"), A("--slug"), A("--out"))
     cmd("db", "keep a Postgres database in step (Supabase, Neon): run does it all with psql; ask, in, out, sent for a connector; filed <lead ids>",
-        A("action", choices=["run", "ask", "in", "out", "sent", "filed", "status"]), A("files", nargs="*"), A("--out"))
+        A("action", choices=["run", "ask", "in", "out", "sent", "filed", "status"]), A("files", nargs="*"), A("--out"), A("--tables", action="store_true", help="also keep one ordinary table per object there, for reports and other tools (run always does)"))
     cmd("synced", "note a pull from another system, or list them", A("system", nargs="?"), A("--cursor"), A("--note"))
     cmd("recent", "latest changes, with ids to undo", A("--limit", type=int, default=10))
     cmd("history", "every change to one record", A("ref"))

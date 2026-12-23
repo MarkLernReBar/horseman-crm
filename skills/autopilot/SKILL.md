@@ -13,7 +13,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder.
 
 ## Set it up
 
-1. **Can a scheduled run reach the CRM?** A live page (horseman-crm:live) always can be, and is the best choice. A folder needs the user's computer to be on with the folder connected, or a private git repository
+1. **Can a scheduled run reach the CRM?** A live page (horseman-crm:live) always can be, and is the best choice. So can a CRM in a database, with its connector on (horseman-crm:grow). A folder needs the user's computer to be on with the folder connected, or a private git repository
    the run can pull and push. If neither, say so, and offer to do the run whenever they ask instead.
 2. **What may it do alone?** Propose this and write what they agree to in `CRM.md`, under "What Claude may do alone":
 
@@ -31,7 +31,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder.
 
 Stop at the first step that finds the folder missing or damaged, and report that. An error in one of the other steps doesn't stop the rest.
 
-1. From a live page, bring it down (`${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md`). With git, pull. Then `check`: more unreadable lines than last time means stop.
+1. From a live page, bring it down (`${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md`). From a database, the same (`${CLAUDE_PLUGIN_ROOT}/skills/grow/SKILL.md`). With git, pull. Then `check`: more unreadable lines than last time means stop.
 2. Pull each system in `systems` that is due (`${CLAUDE_PLUGIN_ROOT}/skills/connect/SKILL.md`).
 3. Sweep recorded calls, mail and calendar (`${CLAUDE_PLUGIN_ROOT}/skills/capture/SKILL.md`).
 4. `tick`.
@@ -41,7 +41,7 @@ Stop at the first step that finds the folder missing or damaged, and report that
 7. Leave drafts, never sent, for up to five follow-ups that are due and obvious, in the user's drafts folder. Skip any thread that already has a draft.
    Write each from what was last said, with one clear ask.
 8. Write the brief (`${CLAUDE_PLUGIN_ROOT}/skills/brief/SKILL.md`), then the decisions waiting for them, numbered, then one line on what was done.
-9. Send it back up to the live page, or with git, `git add -A`, commit, pull, push.
+9. Send it back up to the live page or the database, or with git, `git add -A`, commit, pull, push.
 
 **Weekly, as well:** `learn`, and at most three improvements (`${CLAUDE_PLUGIN_ROOT}/skills/extend/SKILL.md`), and a clean-up pass.
 

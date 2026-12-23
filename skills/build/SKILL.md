@@ -80,11 +80,12 @@ and show them the finished thing.
 
 **Where it lives matters most.** It must still be there tomorrow. Recommend the first unless they have a reason not to:
 - a live page (horseman-crm:live), which works on their phone and for a team with nothing to set up,
+- a database (horseman-crm:grow), if they have Supabase connected or want other tools on it: any chat can work from it,
 - a folder on their computer (in Claude Code, the project; elsewhere, a folder they connect),
 - for a team, one shared private git repository, or a synced folder everyone has.
 
-A cloud session's own workspace is temporary. Build there only on the way to a live page. If this session can't make
-one, say so plainly and give them the whole folder as a zip at the end. Never put a CRM in a public repository.
+A cloud session's own workspace is temporary: a CRM left there is gone when the session is. Build there only on the way to one of these, and put it there
+before you finish the reply that says it is done. A zip is a last resort, when none of them is possible: say plainly that it is only a backup, and which connection would give it a real home. Never put a CRM in a public repository.
 
 If commands on their computer run in a different place from this plugin, copy `scripts/crm.py`, `scripts/crm_views.py` and the
 schema file into the target folder first and run `init` from there.

@@ -61,7 +61,7 @@ It needs Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
 
 ## How it works
 
-Your CRM is a folder of text files that you own, or a private live page that holds the same log, or both kept in step:
+Your CRM is a folder of text files that you own, or a private live page or a Postgres database that holds the same thing, or any of them kept in step:
 
 ```
 crm/
@@ -88,7 +88,7 @@ The script does what a language model shouldn't be trusted to do from memory: st
 - **Saved views are snapshots.** They show when they were made. The live page is always current, except for calculated fields and automation rules, which catch up when Claude next opens the CRM.
 - **No per-person permissions in a folder or on a page.** Anyone who has it can read all of it. With a Supabase database, people can be limited to reading their own records.
 - **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands took two to three seconds. From about 100,000 entries it suggests a Postgres database such as Supabase and keeps it in step: questions there took milliseconds in the same test. Changes still take a few seconds.
-- **It needs somewhere that lasts.** A live page, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page needs a Claude plan and app that can publish artifacts with a database, and holds about 100 MB.
+- **It needs somewhere that lasts.** A live page, a database such as Supabase, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page needs a Claude plan and app that can publish artifacts with a database, and holds about 100 MB.
 - **It can be wrong.** Claude reads your mail and notes and makes judgments. That is why every fact has a source and every change has an undo.
 
 If you depend on something in this list, keep your hosted CRM. Horseman can sit beside it.

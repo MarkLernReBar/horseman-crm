@@ -83,9 +83,11 @@ Lead with what they didn't know. In this order, short:
 
 Then ask one question: "What's wrong here?" Fix it with them. They will correct two stages and tell you about a deal that isn't in the mail. That is them making it theirs.
 
-When they're happy, ask where it should live, recommending the first:
+In the same message, say that it isn't saved yet, and ask where it should live. Until then it exists only in this chat's temporary workspace and will be lost.
+Don't wait for the corrections to be finished: save it on the first yes and correct it there. Recommend the first:
 
 - **A live page** (horseman-crm:live): works on their phone and with their team, nothing to set up.
+- **Their Supabase** (horseman-crm:grow), if it is connected: any chat can work from it.
 - **A folder** on their computer or in a private git repository.
 
 If they say no to keeping it, delete the temporary folder and the saved search files. Delete the search files in any case once you are done.

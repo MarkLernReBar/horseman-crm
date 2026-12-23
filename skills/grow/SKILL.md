@@ -41,22 +41,31 @@ For pulling from any of them, and settling who owns which fact, follow `${CLAUDE
 
 ## The database
 
-Files are right for most people. From about 100,000 log entries (`brief` says GROWING) commands take several seconds, and a database is worth it. From 400,000 `import` stops and asks for one.
-It is also the way to connect reporting tools, forms and permissions, at any size.
+The database holds the **whole** CRM: every change, the design, the playbook, views and plays. Any chat can make a working folder from it in seconds and put the changes back. So once a CRM is in
+Supabase, that is where it lives. **Don't hand the user a zip or ask them to keep a folder.** A folder on their computer is optional.
 
-**What it changes:** questions run in the database in milliseconds, and any tool that speaks Postgres can read the CRM. **What it doesn't:** `crm.py` still does all the writing, so duplicates, stage rules and undo
-keep working, and a write still takes as long as before. Tell them both.
+Its other uses: from about 100,000 log entries (`brief` says GROWING) questions run far faster there, and from 400,000 `import` stops and asks for one. Reporting tools, forms and permissions connect to it at any size.
+Changes still go through `crm.py`, so duplicates, stage rules and undo keep working, and a change takes as long as before.
 
-1. They connect Supabase and pick or create a project. Creating one can cost money: show the price and get a yes.
-2. Put the CRM in it. It makes a schema called `crm` and touches nothing else.
-   - **On their computer, with `psql`:** they set `CRM_DATABASE_URL` themselves, from the project's Connect page. Never take it in chat or write it in the CRM folder. Then, every time: `crm.py db run`.
-   - **Through the connector**, for a small CRM or daily changes: `crm.py db out` lists `.sql` files. Run each, in order; when `first_makes_tables` is true, apply the first one as a migration. Then `crm.py db sent`.
-     The first load of a big CRM is far too much text for this. Use `db run` for it.
-3. Check it: count each object there and here, and say both numbers.
-4. Add `"database": {"kind": "supabase", "project": "<name>"}` to `systems`.
+**Set it up**
 
-**From then on.** Start: `db run`. Or save the result of the query that `crm.py db ask` prints, then `crm.py db in <file>`; repeat while it brings 5,000 at a time. End: `db run`, or `db out`, run, `db sent`.
-Answer questions about the whole CRM with a SELECT on `crm.<object>`: the same columns as `schema show`, in Postgres SQL, and only as fresh as the last sync. Never write to those tables: the next sync overwrites it. Another computer starts with `crm.py db run --dir ./crm`.
+1. They connect Supabase and pick or create a project. Creating one can cost money: show the price and get a yes. Free projects pause when unused; say so.
+2. Send it, by "Up" below. It makes a schema called `crm` and touches nothing else. Add `--tables` if they want reports, other tools or permissions on it.
+3. Prove it: save the answer to `crm.py db ask`, make a second folder from it with `db in`, and compare the counts. Then add `"database": {"kind": "supabase", "project": "<name>"}` to `systems` and send that too.
+4. Tell them, in two sentences: it lives in Supabase now, there is nothing to keep or download, and in any chat with Supabase connected they can just say what happened.
+
+**Every time: down, work, up**
+
+- **Down.** Run the query `crm.py db ask --dir ./crm` prints, with the result saved to a file, not shown. Then `crm.py db in <file> --dir ./crm`. It makes the folder if there is none. Repeat while it brings 5,000 at a time.
+- **Work** in `./crm` as usual. It is only a working copy.
+- **Up**, before you finish the reply, because work that isn't sent is lost with the session. `crm.py db out` lists `.sql` files: run each, in order, as they are; if `first_is_a_migration`, apply that one as a migration. Then `crm.py db sent`.
+
+After `down` only new changes are sent, a few hundred characters each. The first load is the exception: about 350 characters an entry, and you have to pass it along yourself. Up to about 100,000 `bytes`, do that. Beyond it:
+have them run `crm.py db run` once on their computer, which needs `psql` and `CRM_DATABASE_URL`. They set that themselves from the project's Connect page: never take it in chat or write it in the CRM folder. `db run` does down and up in one go.
+
+With `--tables`, answer big questions with a SELECT on `crm.<object>`: the same columns as `schema show`, in Postgres SQL. Never write to those tables, and tell them not to: the next sync overwrites it.
+
+**A live page too?** They work together: the page for the phone and the team, the database for tools. Go down from both, then up to both.
 
 ## Leads that come in
 
@@ -75,7 +84,7 @@ Only the automation's own database login writes there. Never open the `crm` sche
 A folder and a live page are open to everyone who has them. If some people must not see others' records, they can't have either. Give them the database instead:
 
 1. In `people`, set each person's `email`, and `"sees": "own"` for those who should see only their own. The rest see `"all"`. Their own means records with them, or nobody, in the object's first `person` field, with the notes and tasks on those.
-2. Sync. The database then enforces it for anyone signed in to Supabase with that email. They can read, not change.
+2. Send it with `--tables`. The database then enforces it for anyone signed in to Supabase with that email. They can read, not change.
 3. They need screens: build them in Softr or another app that signs people in through Supabase, and expose the `crm` schema to it. An app that connects with an admin login sees everything, whatever these rules say.
 4. Before anyone relies on it, sign in as one of them and check what shows.
 

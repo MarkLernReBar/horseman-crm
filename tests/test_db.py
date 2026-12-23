@@ -111,6 +111,30 @@ class Database(Base):
         self.assertEqual(self.rows("SELECT name FROM company"), [{"name": "Acme"}])
         save(ans, "nothing here")
         self.no(2, "db", "in", ans)
+        # a copy made from the database has nothing to send, and then only its own small changes
+        save(ans, self.pg(self.ok("db", "ask")))
+        self.ok("db", "in", ans)
+        self.assertEqual(json.loads(self.ok("db", "out"))["run_in_order"], [])
+        for tables in ([], ["--tables"]):
+            self.ok("add", "contact", "name=New%d" % len(tables), "company=Acme")
+            x = json.loads(self.ok("db", "out", *tables))
+            for f in x["run_in_order"]:
+                self.pg(read(f))
+            self.ok("db", "sent")
+            if tables:
+                self.same()
+            else:
+                self.assertLess(x["bytes"], 700)
+        self.d = os.path.join(self.tmp, "three")
+        save(ans, self.pg(self.ok("db", "ask")))
+        self.ok("db", "in", ans)
+        self.ok("set", "Acme", "size=4")
+        x = json.loads(self.ok("db", "out"))
+        self.assertLess(x["bytes"], 1500)  # the tables are kept in step by the change alone
+        for f in x["run_in_order"]:
+            self.pg(read(f))
+        self.same()
+        self.assertEqual(self.pg("select size from crm.company"), "4")
         self.d = one
 
     def test_random_histories(self):

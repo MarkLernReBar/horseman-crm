@@ -1,7 +1,8 @@
 """Keep a Postgres database (Supabase, Neon, your own) in step with the CRM. Used by "crm.py db".
 
-The database holds the same log as the folder, in crm._events, so nothing depends on it. Beside it are ordinary tables, one per
-object, for fast questions, reports and other tools. Writes still go through crm.py. Forms and other apps add rows to crm._inbox.
+The database holds the whole CRM: the log in crm._events, the design, playbook, views and plays in crm._meta. A folder can be made
+from it at any time, so the database can be where the CRM lives. Beside the log there can be ordinary tables, one per object, for fast
+questions, reports and other tools. Writes still go through crm.py. Forms and other apps add rows to crm._inbox.
 Standard library only; "db run" also needs psql.
 """
 import hashlib, json, os, subprocess
@@ -9,7 +10,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 STATE = ".db.json"
 FILE = 180000
-ASK = """select json_build_object(
+ASK = """select json_build_object('tables', to_regclass('crm.records') is not null,
  'meta', (select coalesce(json_agg(json_build_object('id', id, 'j', j)), '[]') from crm._meta),
  'events', (select coalesce(json_agg(json_build_object('s', seq, 'e', e) order by seq), '[]') from (select seq, e from crm._events where seq > %d order by seq limit %d) x),
  'inbox', (select coalesce(json_agg(json_build_object('id', id, 'at', at, 'source', source, 'owner', owner, 'data', data) order by at), '[]') from crm._inbox where filed_at is null)) as crm"""
@@ -126,13 +127,31 @@ def shape(c):
     lock.append("do $do$ begin if exists (select 1 from pg_roles where rolname = 'authenticated') then\n  grant usage on schema crm to authenticated;\n  grant select on %s to authenticated;\nend if; end $do$;"
                 % ", ".join("crm." + q(n) for n in rules))
     old = "do $do$ declare t record; begin for t in select tablename from pg_tables where schemaname = 'crm' and left(tablename, 1) <> '_' loop\n  execute format('drop table crm.%I cascade', t.tablename);\nend loop; end $do$;"
-    return BASE + old + "\n" + "\n".join(ddl) + "\n" + FIXED + "\n".join(lock) + "\n", rows
+    return old + "\n" + "\n".join(ddl) + "\n" + FIXED + "\n".join(lock) + "\n", rows
+
+
+def folk(m, c):
+    return [(p["id"], p.get("name"), (m.as_list(p.get("email")) or [None])[0], p.get("sees") or "all", bool(p.get("takes_leads"))) for p in c.people.values()]
 
 
 KEY = {"links": "from_id", "activity_on": "activity_id", "task_on": "task_id"}
 
 
-def push(m, root, c, out):
+def sha(x, n=10):
+    return hashlib.sha1(x.encode("utf-8", "replace")).hexdigest()[:n]
+
+
+def pack(tx, es):
+    """One change's entries as a statement, without repeating what they share: someone may have to pass this along by hand."""
+    head = {"t": es[0]["t"], "w": es[0]["w"], "tx": tx}
+    if any(e["t"] != head["t"] or e["w"] != head["w"] or e["n"] != es[0]["n"] + i for i, e in enumerate(es)):
+        return "insert into crm._events (tx, n, e) values %s on conflict (tx, n) do nothing;" % ",".join("(%s,%d,%s)" % (lit(tx), e["n"], js(e)) for e in es)
+    rest = "[%s]" % ",\n".join(json.dumps({k: v for k, v in e.items() if k not in ("t", "w", "tx", "n")}, ensure_ascii=False, separators=(",", ":")).replace("\\u0000", "") for e in es)
+    return "insert into crm._events (tx, n, e) select %s, %d + i - 1, %s || jsonb_build_object('n', %d + i - 1) || v from jsonb_array_elements(%s::jsonb) with ordinality x(v, i) on conflict (tx, n) do nothing;" % (
+        lit(tx), es[0]["n"], js(head), es[0]["n"], lit(rest))
+
+
+def push(m, root, c, out, tables=False):
     """What the database lacks, as .sql files in the order to run them."""
     cloud = m.part("cloud")
     st = cloud._state(root, STATE)
@@ -166,16 +185,21 @@ def push(m, root, c, out):
             n += len(v)
         if part:
             say("insert into crm.%s values %s%s;" % (table, ",".join(part), tail))
-    ddl, rows = shape(c)
-    sign = hashlib.sha1(ddl.encode("utf-8")).hexdigest()[:12]
-    new = sign != st.get("ddl")
-    pend = {"ddl": sign, "known": {}, "meta": {}, "rows": {}}
+    tables = tables or bool(st.get("ddl"))
+    ddl, rows = shape(c) if tables else ("", {})
+    sign, base = sha(ddl, 12) if tables else None, sha(BASE, 12)
+    new, setup = tables and sign != st.get("ddl"), base != st.get("base")
+    pend = {"ddl": sign, "base": base, "known": {}, "meta": {}, "rows": {}}
+    if setup:
+        say(BASE)
     if new:
         say(ddl)
+        say("insert into crm._meta values ('tables', %s) on conflict (id) do update set j = excluded.j;" % lit(sign))
+    if setup or new:
         flush()
-    people = [(p["id"], p.get("name"), (m.as_list(p.get("email")) or [None])[0], p.get("sees") or "all", bool(p.get("takes_leads"))) for p in c.people.values()]
+    people = folk(m, c)
     pj = json.dumps(people)
-    if pj != st.get("people") or new:
+    if pj != st.get("people") and (people or st.get("people")) or setup and people:
         for p in people:
             say("insert into crm._people (id, name, email, sees, takes_leads) values (%s) on conflict (id) do update set name = excluded.name, email = excluded.email, sees = excluded.sees, takes_leads = excluded.takes_leads;" % ",".join(map(lit, p)))
         say("delete from crm._people where not (id = any(%s));" % lit([p[0] for p in people], True))
@@ -191,11 +215,19 @@ def push(m, root, c, out):
         todo = [e for t in c.txs.values() for e in t["events"]]
     for e in todo:
         pend["known"][e["tx"]] = max(pend["known"].get(e["tx"], 0), e["n"] + 1)
-    fill("_events (tx, n, e)", ["(%s,%d,%s)" % (lit(e["tx"]), e["n"], js(e)) for e in todo], " on conflict (tx, n) do nothing")
+    todo.sort(key=lambda e: (e["t"], e["tx"], e["n"]))
+    part, size_ = [], 0
+    for e in todo + [None]:
+        if part and (e is None or e["tx"] != part[0]["tx"] or size_ > FILE // 2):
+            say(pack(part[0]["tx"], part))
+            part, size_ = [], 0
+        if e:
+            part.append(e)
+            size_ += len(json.dumps(e, ensure_ascii=False).encode("utf-8", "replace"))
     was = {} if new else st.get("rows") or {}
     for t, rs in rows.items():
         name, key, old = '"%s"' % t, KEY.get(t, "id"), was.get(t, {})
-        now = {i: hashlib.sha1(v.encode("utf-8", "replace")).hexdigest()[:10] for i, v in rs.items()}
+        now = {i: sha(v) for i, v in rs.items()}
         # also what looks new here: another copy of the CRM may have put it there already
         gone = [] if new else [i for i in {**old, **now} if old.get(i) != now.get(i)]
         for k in range(0, len(gone), 2000):
@@ -207,7 +239,7 @@ def push(m, root, c, out):
     flush()
     paths = []
     for i, x in enumerate(files):
-        p = os.path.join(os.path.abspath(out), "%04d%s.sql" % (i, "_tables" if new and not i else ""))
+        p = os.path.join(os.path.abspath(out), "%04d%s.sql" % (i, "_setup" if (setup or new) and not i else ""))
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(x + "\n")
         paths.append(p)
@@ -225,7 +257,7 @@ def sent(m, root):
     st["known"].update(p["known"])
     for k, j in p["meta"].items():
         st["meta"][k] = {"j": j}
-    st.update(ddl=p["ddl"], people=p["people"], rows=p["rows"], filed=[])
+    st.update(ddl=p["ddl"], base=p["base"], people=p["people"], rows=p["rows"], filed=[])
     cloud._save(m, root, st, STATE)
     return len(p["known"])
 
@@ -252,11 +284,13 @@ def find(x):
 
 def pull(m, root, texts):
     """Bring in what others wrote to the database, through the same checks as a live page."""
-    cloud, docs, inbox, top = m.part("cloud"), [], [], 0
+    cloud, docs, inbox, top, there, sign = m.part("cloud"), [], [], 0, False, None
     for text in texts:
         x = find(text)
         if not x:
             raise m.CrmError("that isn't the answer to the question 'db ask' prints")
+        there = bool(x.get("tables"))
+        sign = next((d.get("j") for d in x["meta"] if isinstance(d, dict) and d.get("id") == "tables"), None)
         docs += [{"id": d["id"], "data": {"j": d["j"]}} for d in x["meta"] if isinstance(d, dict) and d.get("id") in cloud.META and isinstance(d.get("j"), str)]
         for r in x["events"]:
             if isinstance(r, dict) and isinstance(r.get("e"), dict):
@@ -274,6 +308,16 @@ def pull(m, root, texts):
             os.remove(tmp)
     st = cloud._state(root, STATE)
     st["logdocs"], st["seq"] = {}, max(top, st.get("seq") or 0)
+    c = m.Crm(root, cloud._anyone(root))
+    if there and not any(e["n"] >= st["known"].get(tx, 0) for tx, t in c.txs.items() for e in t["events"]):
+        # nothing of our own is waiting, so its tables already hold exactly this: send only what changes from here on
+        ddl, rows = shape(c)
+        st["ddl"] = sign or sha(ddl, 12)
+        st["rows"] = {t: {i: sha(v) for i, v in rs.items()} for t, rs in rows.items()}
+    elif there and not st.get("ddl"):
+        st["ddl"] = "unknown"
+    if fresh:
+        st["base"], st["people"] = sha(BASE, 12), json.dumps(folk(m, c))
     cloud._save(m, root, st, STATE)
     return new, fresh, [r for r in inbox if r["id"] not in (st.get("filed") or [])]
 
@@ -328,8 +372,8 @@ def cmd_db(a, c_of, m, root):
         new, fresh, inbox = pull(m, root, texts)
         came_in(c_of(), new, fresh, inbox)
     elif a.action == "out":
-        files = push(m, root, c_of(), out)
-        m.dump({"run_in_order": files, "first_makes_tables": bool(files and files[0].endswith("_tables.sql")), "next": "crm.py db sent" if files else "nothing to send"})
+        files = push(m, root, c_of(), out, a.tables)
+        m.dump({"run_in_order": files, "bytes": sum(map(os.path.getsize, files)), "first_is_a_migration": bool(files and files[0].endswith("_setup.sql")), "next": "crm.py db sent" if files else "nothing to send"})
     elif a.action == "sent":
         print("noted: %d change(s) are in the database" % sent(m, root))
     elif a.action == "filed":
@@ -349,7 +393,7 @@ def cmd_db(a, c_of, m, root):
                 came_in(c_of(), total, made or fresh, inbox)
                 break
             made = made or fresh
-        files = push(m, root, c_of(), out)
+        files = push(m, root, c_of(), out, True)
         if files:
             psql(m, "-1", "-c", "select pg_advisory_xact_lock(724119)", "-o", os.devnull, *[x for f in files for x in ("-f", f)])  # all of it or none
             sent(m, root)
