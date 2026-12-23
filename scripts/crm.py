@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -130,13 +130,47 @@ class Local(tzinfo):
             return dt
 
 
+# Windows often comes without a list of time zones. These follow the rules in force now: hours from UTC, and whose summer time.
+PLAIN_ZONES = {"America/New_York": (-5, "us"), "America/Detroit": (-5, "us"), "America/Toronto": (-5, "us"), "America/Chicago": (-6, "us"), "America/Denver": (-7, "us"),
+               "America/Phoenix": (-7, None), "America/Los_Angeles": (-8, "us"), "America/Anchorage": (-9, "us"), "America/Halifax": (-4, "us"),
+               "Pacific/Honolulu": (-10, None), "Europe/London": (0, "eu"), "Europe/Dublin": (0, "eu"), "Europe/Lisbon": (0, "eu"), "Asia/Kolkata": (5.5, None), "Asia/Singapore": (8, None), "Asia/Tokyo": (9, None),
+               "Asia/Dubai": (4, None), "Australia/Brisbane": (10, None), "UTC": (0, None), "Etc/UTC": (0, None)}
+PLAIN_ZONES.update({"Europe/" + x: (1, "eu") for x in "Paris Berlin Madrid Rome Amsterdam Brussels Vienna Zurich Stockholm Oslo Copenhagen Prague Warsaw Budapest".split()})
+
+
+class Plain(tzinfo):
+    def __init__(self, hours, summer):
+        self.base, self.summer = timedelta(hours=hours), summer
+
+    def _off(self, t):
+        """From a UTC moment. US: second Sunday of March to first of November, at 2:00. EU: last Sundays of March and October, 1:00 UTC."""
+        if not self.summer:
+            return self.base
+        sunday = lambda m, d: datetime(t.year, m, d) + timedelta((6 - date(t.year, m, d).weekday()) % 7)
+        if self.summer == "us":
+            a, b = sunday(3, 8) + timedelta(hours=2) - self.base, sunday(11, 1) + timedelta(hours=1) - self.base
+        else:
+            a, b = sunday(3, 25) + timedelta(hours=1), sunday(10, 25) + timedelta(hours=1)
+        return self.base + timedelta(hours=1 if a <= t < b else 0)
+
+    def utcoffset(self, dt):
+        t = dt.replace(tzinfo=None) - self.base
+        return self._off(t - timedelta(hours=1) if self._off(t - timedelta(hours=1)) != self.base else t)
+
+    def dst(self, dt):
+        return timedelta(0)
+
+    def fromutc(self, dt):
+        return dt + self._off(dt.replace(tzinfo=None))
+
+
 def zone(name):
     """The named zone; None if there is no such zone; this computer's if it has no list of zones (some Windows)."""
     try:
         from zoneinfo import ZoneInfo
         ZoneInfo("America/New_York")
     except Exception:
-        return Local()
+        return Plain(*PLAIN_ZONES[name]) if name in PLAIN_ZONES else Local()
     try:
         return ZoneInfo(name)
     except Exception:

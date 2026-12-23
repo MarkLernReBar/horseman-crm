@@ -642,6 +642,21 @@ class Damage(Base):
         self.assertIn("Jonson", out)
         self.assertNotIn("Unit", out)
 
+    def test_summer_time_without_a_list_of_zones(self):
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo("America/New_York")
+        except Exception:
+            self.skipTest("nothing to compare with here")
+        for n, x in crm.PLAIN_ZONES.items():
+            p, z = crm.Plain(*x), ZoneInfo(n)
+            for k in range(0, 24 * 365 * 3, 1):
+                u = crm.datetime(2025, 1, 1, tzinfo=crm.timezone.utc) + timedelta(hours=k)
+                got = u.astimezone(p)
+                self.assertEqual(got.replace(tzinfo=None), u.astimezone(z).replace(tzinfo=None), (n, u))
+                if k % 7 == 0 and u.astimezone(z).fold == 0:
+                    self.assertEqual(got.astimezone(crm.timezone.utc), u, (n, u))
+
     @unittest.skipUnless(hasattr(crm.time, "tzset"), "Windows can't switch time zone inside a program")
     def test_summer_time_on_this_computer(self):
         env, z = os.environ.get("TZ"), crm.Local()
