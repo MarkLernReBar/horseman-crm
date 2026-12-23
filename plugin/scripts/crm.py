@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -2796,8 +2796,8 @@ def main(argv=None):
     cmd("scan", "find the people you deal with in saved mail searches and calendar events", A("files", nargs="+"), A("--me", action="append", required=True, help="your own address; repeat for each"),
         A("--limit", type=int, default=60), J)
     cmd("cloud", "keep a live page in step: in <files>, out, sent, status", A("action", choices=["in", "out", "sent", "status"]), A("files", nargs="*"), A("--slug"), A("--out"))
-    cmd("db", "keep a Postgres database in step (Supabase, Neon): run does it all with psql; ask, in, out, sent for a connector; filed <lead ids>",
-        A("action", choices=["run", "ask", "in", "out", "sent", "filed", "status"]), A("files", nargs="*"), A("--out"), A("--tables", action="store_true", help="also keep one ordinary table per object there, for reports and other tools (run always does)"))
+    cmd("db", "keep a Postgres database in step (Supabase, Neon): ask prints a query, in reads its answer, out writes what to run, sent notes that it ran; filed <lead ids>",
+        A("action", choices=["ask", "in", "out", "sent", "filed", "status"]), A("files", nargs="*"), A("--out"), A("--tables", action="store_true", help="also keep one ordinary table per object there, for reports and other tools"), A("--all", action="store_true", help="ask for everything at once, for someone running it with psql"))
     cmd("synced", "note a pull from another system, or list them", A("system", nargs="?"), A("--cursor"), A("--note"))
     cmd("recent", "latest changes, with ids to undo", A("--limit", type=int, default=10))
     cmd("history", "every change to one record", A("ref"))
@@ -2829,7 +2829,7 @@ def main(argv=None):
                 part("cloud").cmd_cloud(a, lambda: Crm(root, a.who), sys.modules[__name__], root)
             return 0
         if a.cmd == "db":
-            root = os.path.abspath(os.path.expanduser(a.dir)) if a.dir and a.action in ("in", "ask", "run") else find_root(a.dir)
+            root = os.path.abspath(os.path.expanduser(a.dir)) if a.dir and a.action in ("in", "ask") else find_root(a.dir)
             os.makedirs(root, exist_ok=True)
             with folder_lock(root):
                 part("db").cmd_db(a, lambda: Crm(root, a.who), sys.modules[__name__], root)

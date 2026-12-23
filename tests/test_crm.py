@@ -2,7 +2,7 @@
 import glob, importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
 from datetime import date, timedelta
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin")
 PY = os.path.join(ROOT, "scripts", "crm.py")
 START = os.path.join(ROOT, "skills", "build", "starters")
 sys.dont_write_bytecode = True

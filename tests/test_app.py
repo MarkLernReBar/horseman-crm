@@ -1,7 +1,7 @@
 """The live page and the script must agree about every log. Needs Node; skipped without it."""
 import json, os, random, shutil, subprocess, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "plugin", "scripts")]
 from datetime import datetime, timedelta, timezone
 import test_crm
 from test_crm import Base, ROOT, crm, load, save

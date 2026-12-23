@@ -3,10 +3,10 @@
 The database holds the whole CRM: the log in crm._events, the design, playbook, views and plays in crm._meta. A folder can be made
 from it at any time, so the database can be where the CRM lives. Beside the log there can be ordinary tables, one per object, for fast
 questions, reports and other tools. Writes still go through crm.py. Forms and other apps add rows to crm._inbox.
-Standard library only; "db run" also needs psql.
+This script never connects to anything and never sees a password: it writes .sql files and reads answers. Claude passes them on through
+the database's connector, or the owner runs them with psql.
 """
-import hashlib, json, os, subprocess
-from urllib.parse import parse_qs, unquote, urlparse
+import hashlib, json, os
 
 STATE = ".db.json"
 FILE = 180000
@@ -243,6 +243,9 @@ def push(m, root, c, out, tables=False):
         with open(p, "w", encoding="utf-8", newline="\n") as f:
             f.write(x + "\n")
         paths.append(p)
+    if len(files) > 1:  # one file for someone who runs it themselves: psql -1 -f all.sql
+        with open(os.path.join(os.path.abspath(out), "all.sql"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("select pg_advisory_xact_lock(724119);\n" + "\n".join(files) + "\n")
     st["pending"] = pend
     cloud._save(m, root, st, STATE)
     return paths
@@ -327,25 +330,6 @@ def ask(m, root, page=PAGE):
     return ASK % (max(0, (m.part("cloud")._state(root, STATE).get("seq") or 0) - 1000), page)
 
 
-def psql(m, *args):
-    url = os.environ.get("CRM_DATABASE_URL")
-    if not url:
-        raise m.CrmError("set CRM_DATABASE_URL on this computer first (never in the chat or the CRM folder), or run the files with the database's connector")
-    u, env = urlparse(url), dict(os.environ)
-    if u.scheme not in ("postgres", "postgresql"):
-        raise m.CrmError("CRM_DATABASE_URL should start with postgresql://")
-    q = parse_qs(u.query)
-    env.update({k: v for k, v in (("PGHOST", unquote(u.hostname or "") or q.get("host", [""])[0]), ("PGPORT", str(u.port or q.get("port", [""])[0])), ("PGUSER", unquote(u.username or "")), ("PGPASSWORD", unquote(u.password or "")),
-                                  ("PGDATABASE", unquote(u.path[1:])), ("PGSSLMODE", q.get("sslmode", ["" if u.hostname in (None, "localhost", "127.0.0.1") else "require"])[0]), ("PGCLIENTENCODING", "UTF8"), ("PGCONNECT_TIMEOUT", "15")) if v})
-    try:
-        r = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", *args], capture_output=True, text=True, encoding="utf-8", env=env)
-    except FileNotFoundError:
-        raise m.CrmError("psql isn't installed here; install the Postgres client, or run the files with the database's connector")
-    if r.returncode:
-        raise m.CrmError("the database said: " + r.stderr.strip()[-600:])
-    return r.stdout
-
-
 def came_in(c, new, fresh, inbox):
     print("%s: %d new event(s) from the database" % ("folder created" if fresh else "folder updated", new))
     n = c.catch_up()
@@ -363,7 +347,7 @@ def cmd_db(a, c_of, m, root):
     cloud = m.part("cloud")
     out = a.out or os.path.join(root, "out", "db")
     if a.action == "ask":
-        print(ask(m, root))
+        print(ask(m, root, 10 ** 6 if a.all else PAGE))
     elif a.action == "in":
         texts = []
         for p in a.files:
@@ -381,23 +365,6 @@ def cmd_db(a, c_of, m, root):
         st["filed"] = sorted(set(st.get("filed") or []) | set(a.files))
         cloud._save(m, root, st, STATE)
         print("noted; the next sync marks %d lead(s) as filed" % len(st["filed"]))
-    elif a.action == "run":
-        there = psql(m, "-At", "-c", "select to_regclass('crm._events') is not null").strip() == "t"
-        if not there and not os.path.isfile(os.path.join(root, "crm.json")):
-            raise m.CrmError("no CRM in that folder or in the database")
-        total, made = 0, False
-        while there:
-            new, fresh, inbox = pull(m, root, [psql(m, "-At", "-c", ask(m, root, 100000))])
-            total += new
-            if new < 90000:
-                came_in(c_of(), total, made or fresh, inbox)
-                break
-            made = made or fresh
-        files = push(m, root, c_of(), out, True)
-        if files:
-            psql(m, "-1", "-c", "select pg_advisory_xact_lock(724119)", "-o", os.devnull, *[x for f in files for x in ("-f", f)])  # all of it or none
-            sent(m, root)
-        print("the database is in step")
     else:
         st = cloud._state(root, STATE)
         print("database: %s\nchanges it has: %d" % ("in use" if st.get("ddl") else "not connected", len(st["known"])))

@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "horseman-crm",
-      "source": "./",
+      "source": "./plugin",
       "description": "The headless CRM. Fills itself from your inbox and call recordings, prepares you for the next call, lives on your phone and draws whatever view you ask for. No server, no seats. Free."
     }
   ]

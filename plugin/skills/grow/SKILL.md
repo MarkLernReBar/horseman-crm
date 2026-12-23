@@ -60,8 +60,9 @@ Changes still go through `crm.py`, so duplicates, stage rules and undo keep work
 - **Work** in `./crm` as usual. It is only a working copy.
 - **Up**, before you finish the reply, because work that isn't sent is lost with the session. `crm.py db out` lists `.sql` files: run each, in order, as they are; if `first_is_a_migration`, apply that one as a migration. Then `crm.py db sent`.
 
-After `down` only new changes are sent, a few hundred characters each. The first load is the exception: about 350 characters an entry, and you have to pass it along yourself. Up to about 100,000 `bytes`, do that. Beyond it:
-have them run `crm.py db run` once on their computer, which needs `psql` and `CRM_DATABASE_URL`. They set that themselves from the project's Connect page: never take it in chat or write it in the CRM folder. `db run` does down and up in one go.
+After `down` only new changes are sent, a few hundred characters each. The first load is the exception: about 350 characters an entry, and you have to pass it along yourself. Up to about 100,000 `bytes`, do that.
+Beyond it, the user runs the first load once in their own terminal, with `psql` and the connection string from the project's Connect page: `psql "YOUR_CONNECTION_STRING" -v ON_ERROR_STOP=1 -1 -f all.sql`, using the `all.sql` that `db out` wrote beside the others.
+They type the string there themselves. Never ask for it, read it from their computer, or write it down. When they say it ran, `crm.py db sent`.
 
 With `--tables`, answer big questions with a SELECT on `crm.<object>`: the same columns as `schema show`, in Postgres SQL. Never write to those tables, and tell them not to: the next sync overwrites it.
 

@@ -30,7 +30,7 @@ def main():
         face += "@font-face{font-family:\"%s\";font-weight:%s;font-display:swap;unicode-range:%s;src:url(data:font/woff2;base64,%s) format(\"woff2\")}\n" % (fam, w, rng, b)
     css = css.replace("__RIDER__", rider()) + face
     for p in ("scripts/crm_look.css", "app/look.css"):
-        with open(os.path.join(HERE, "..", p), "w", encoding="utf-8") as f:
+        with open(os.path.join(HERE, "..", "plugin", p), "w", encoding="utf-8") as f:
             f.write(css)
     print("%d KB" % (len(css) // 1024))
 

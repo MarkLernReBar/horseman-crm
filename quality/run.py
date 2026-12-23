@@ -9,7 +9,7 @@
 import argparse, concurrent.futures as cf, glob, json, os, re, shutil, subprocess, sys, tempfile
 from datetime import date, datetime, timedelta, timezone
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin")
 sys.path[:0] = [os.path.join(ROOT, "scripts"), os.path.dirname(os.path.abspath(__file__))]
 sys.dont_write_bytecode = True
 import crm
