@@ -1,0 +1,167 @@
+{
+  "name": "Event bookings",
+  "currency": "USD",
+  "people": [],
+  "activity_kinds": [
+    "note",
+    "call",
+    "email",
+    "message",
+    "meeting"
+  ],
+  "rules": [
+    {
+      "name": "final details",
+      "when": {
+        "object": "booking",
+        "date": "event_date",
+        "days_before": 30
+      },
+      "if": {
+        "status": "booked"
+      },
+      "then": [
+        {
+          "task": "Confirm final details and balance: {title}"
+        }
+      ]
+    }
+  ],
+  "objects": {
+    "partner": {
+      "means": "A planner, venue or other business that sends clients our way",
+      "title": "name",
+      "fields": {
+        "name": {
+          "type": "text"
+        },
+        "contact": {
+          "type": "text",
+          "means": "The person there I deal with"
+        },
+        "email": {
+          "type": "email",
+          "unique": true,
+          "many": true
+        },
+        "phone": {
+          "type": "phone",
+          "unique": true,
+          "many": true
+        },
+        "instagram": {
+          "type": "text"
+        }
+      }
+    },
+    "booking": {
+      "means": "One client and their event, from first message to final delivery",
+      "title": "name",
+      "value": "price",
+      "fields": {
+        "name": {
+          "type": "text",
+          "means": "The client or couple"
+        },
+        "status": {
+          "type": "stage",
+          "options": [
+            {
+              "name": "inquiry",
+              "kind": "open",
+              "means": "They reached out; no call yet",
+              "stale_days": 2
+            },
+            {
+              "name": "talked",
+              "kind": "open",
+              "means": "We have had the call; no quote yet",
+              "stale_days": 3
+            },
+            {
+              "name": "quoted",
+              "kind": "open",
+              "means": "They have our price in writing",
+              "needs": [
+                "price"
+              ],
+              "stale_days": 7,
+              "on_enter": {
+                "task": "Follow up on quote: {title}",
+                "in_days": 3
+              }
+            },
+            {
+              "name": "booked",
+              "kind": "open",
+              "means": "Deposit paid; the date is theirs. Check 'signed' for the contract",
+              "needs": [
+                "price",
+                "deposit_paid"
+              ],
+              "stale_days": 120
+            },
+            {
+              "name": "event done",
+              "kind": "open",
+              "means": "The day has happened; something is still to deliver",
+              "stale_days": 30
+            },
+            {
+              "name": "delivered",
+              "kind": "won",
+              "means": "They have everything they paid for"
+            },
+            {
+              "name": "lost",
+              "kind": "lost",
+              "means": "They are not booking, or cancelled"
+            }
+          ]
+        },
+        "found_us": {
+          "type": "choice",
+          "options": [
+            "referral",
+            "Instagram",
+            "search",
+            "repeat",
+            "other"
+          ]
+        },
+        "price": {
+          "type": "money",
+          "means": "Total quoted or agreed"
+        },
+        "deposit_paid": {
+          "type": "money",
+          "means": "Deposit actually received. Empty means none recorded"
+        },
+        "signed": {
+          "type": "bool",
+          "means": "Contract signed. Empty means not recorded"
+        },
+        "balance_paid": {
+          "type": "money",
+          "means": "Everything received after the deposit"
+        },
+        "still_owed": {
+          "type": "formula",
+          "as": "money",
+          "sql": "CASE WHEN deposit_paid IS NOT NULL THEN price - deposit_paid - coalesce(balance_paid,0) END",
+          "means": "Left to pay on a booking. Empty until a deposit is recorded"
+        },
+        "event_date": {
+          "type": "date",
+          "means": "The day itself"
+        },
+        "referred_by": {
+          "type": "link",
+          "to": "partner",
+          "means": "Who sent them"
+        }
+      }
+    }
+  },
+  "format": "horseman/1"
+}

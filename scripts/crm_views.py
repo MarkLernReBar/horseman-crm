@@ -216,7 +216,7 @@ def cmd_view(a, c, m):
     title = spec.get("title", "View")
     if params.get("record"):
         title = c.title(params["record"])
-    page = render(title, c.schema.get("name", "CRM"), c.schema.get("currency", "USD"), params["today"], m.utc(m.datetime.now(m.timezone.utc)), blocks)
+    page = render(title, c.schema.get("name", "CRM"), c.schema.get("currency", "USD"), params["today"], m.datetime.now(c.tz).strftime("%Y-%m-%dT%H:%M:%S"), blocks)
     out = a.out or os.path.join(c.root, "out", re.sub(r"[^A-Za-z0-9_-]+", "-", os.path.basename(p)[:-5]) + ".html")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:

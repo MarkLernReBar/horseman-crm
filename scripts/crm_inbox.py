@@ -87,6 +87,7 @@ def scan(files, me, now=None):
         if name and not q["name"] and "@" not in name:
             q["name"] = name.strip()
         return q
+    ends = {}  # who had the last word in each thread, whoever it was addressed to
     for tid, ms in threads.items():
         for m in sorted(ms.values(), key=lambda m: str(_when(m.get("internalDate") or m.get("date")) or "")):
             t, frm = _when(m.get("internalDate") or m.get("date")), _addr(m.get("sender") or m.get("from"))
@@ -94,6 +95,8 @@ def scan(files, me, now=None):
                 continue
             names = {_addr(n): _name(n) for n in m.get("addressDisplayNames") or []}
             to = [y for k in ("toRecipients", "ccRecipients", "to", "cc") for y in (m.get(k) if isinstance(m.get(k), list) else [m[k]] if m.get(k) else [])]
+            if tid not in ends or t >= ends[tid][0]:
+                ends[tid] = (t, frm in me or "SENT" in (m.get("labelIds") or []))
             sent = frm in me or "SENT" in (m.get("labelIds") or [])
             who = [(a, names.get(a) or _name(y)) for y in to for a in [_addr(y)] if a and a not in me] if sent else [(frm, names.get(frm) or _name(m.get("sender") or m.get("from")))]
             for a, n in who:
@@ -140,7 +143,7 @@ def scan(files, me, now=None):
         ago = (now - last).days if last else 0
         two = bool(q["in"] and q["out"])
         q.update(domain=None if dom in FREE else dom, last=last, days_ago=ago, two_way=two,
-                 ball="yours" if two and q["last_in"] > q["last_out"] else "theirs" if q["out"] and (not q["last_in"] or q["last_out"] > q["last_in"]) else None,
+                 ball="yours" if two and q["last_in"] > q["last_out"] and any(not ends[x][1] for x in q["threads"] if x in ends) else "theirs" if q["out"] and (not q["last_in"] or q["last_out"] > q["last_in"]) else None,
                  score=round((3 * two + min(len(q["threads"]), 6) + 2 * min(q["met"], 4) + 4 * bool(q["next_meeting"])) * (1 if ago <= 30 else .7 if ago <= 90 else .4 if ago <= 180 else .2), 2))
         out.append(q)
     out.sort(key=lambda q: (-q["score"], q["days_ago"]))

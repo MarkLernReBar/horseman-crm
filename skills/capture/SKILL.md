@@ -25,19 +25,19 @@ promised by whom and by when, and any stage, amount or date. Write it as one `ba
 The best source there is: what was said, by whom, with nothing to remember. Use whichever recorder is connected (Zoom, Granola, Gong, Fireflies, Google Meet notes, others).
 None connected? Say which ones could be, once.
 
-1. List the calls that ended since the last sweep. Tie each to its calendar event, so you know who was on it and which record it is about. Skip internal calls, and any call the user wasn't on.
+1. List the calls that ended since the last sweep. Tie each to its calendar event, so you know who was on it and which record it is about. Skip internal and personal calls, and any call the user wasn't on. No calendar? Go by who was on the call.
 2. Read the transcript, not only its summary. A summary drops the number, the date and the "but".
-3. Write one `call` activity: what they want, what was decided, what worries them, in three or four sentences. `source` is the recorder's id (`granola:<id>`, `gong:<id>`), `at` is when the call was.
-4. Everything the user promised becomes a task, due when they said. Everything the other side promised becomes a task to check on, a day after it was due.
+3. Write one `call` activity: what they want, what was decided, what worries them, in three or four sentences. `source` is the recorder's id (`granola:<id>`, `gong:<id>`), `at` is when the call was. For a pasted transcript there is no id: use "transcript, <date>".
+4. Everything the user promised becomes a task, due when they said. Everything the other side promised becomes a task to check on, a day after it was due, or in a week if no day was said.
 5. **Facts said out loud.** A fact counts only when the person with the say said it plainly: "we're going ahead", "it's 24 trucks", "we decide on March 1". Not when the user hoped it, and not "sounds good".
-   If `CRM.md` allows it, set the stage, amount or date, and put the words that support it in the activity. Otherwise suggest it.
+   If `CRM.md` allows it, or the user asked you to apply what was agreed, set the stage, amount or date, and put the words that support it in the activity. Otherwise, and when `CRM.md` doesn't say, suggest it.
    Never set won or lost from a call: suggest it.
 6. In the report, list each change with the words behind it, so a wrong one takes a second to spot: "Hartley to proposal: Dana said 'send me the contract'." Every one can be undone.
 
 ## A sweep
 
 1. **Window.** Since the newest sourced activity (`sql "SELECT max(at) FROM activities WHERE source IS NOT NULL"`),
-   or the last 7 days if nothing has been logged this way. Say which. To fill a new CRM from a year of mail, use horseman-crm:start.
+   or the last 7 days if nothing has been logged this way. Say which. If mail may have arrived late, go a week further back: ids stop repeats. To fill a new CRM from a year of mail, use horseman-crm:start.
 2. **Collect** from what is connected: recorded calls (above), sent and received mail, finished calendar events,
    chat channels the user names. Something isn't connected? Carry on and say so once.
 3. **Drop** newsletters, receipts, automated mail, recruiters and vendors pitching the user, and

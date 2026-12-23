@@ -19,7 +19,7 @@ is more complete.
 
 ## Steps
 
-1. **Look.** `crm.py import <object> <file.csv>` with no map changes nothing. It shows each column,
+1. **Look.** `crm.py import <object> <file.csv>` with no map changes nothing, and works before there is a CRM. It shows each column,
    how full it is, its values, and a draft map. It reads CSV, Excel (`--sheet` picks the sheet) and a JSON list, such as
    what a connector returned. A `?` in the draft is a value you must place before it will run.
 2. **Decide what not to bring.** Old CRMs are mostly dead weight. Say what you see ("2,100 of 3,400
@@ -41,7 +41,10 @@ is more complete.
    - `values` translates old options to new ones. Map every distinct value, and show the user the stage mapping:
      it is where meaning gets lost.
    - `@at` is when the record really began, so ages are right.
+   - `@last` is when they were last in touch, such as HubSpot's "Last Activity Date". Without it everyone who isn't in the notes looks quiet.
    - `@note` keeps a column as a note on the record. Use it for Notes and Comments, and for facts with no field that they want kept.
+   - One column can feed several fields: `"Customer": ["customer", {"field": "name", "join": " - "}]` after `"Job": "name"` gives "Rewire - Mrs Patel". Do this when job names alone would repeat.
+   - `values` works for links too. When the first import merged "patel" into Mrs Patel, map it: `"Customer": {"field": "customer", "values": {"patel": "Mrs Patel"}}`. Don't create the link: that makes a duplicate.
    - Two columns mapped to one `many` field are both kept. `"split": ","` cuts a cell that uses commas.
    - For a source with ids, map the id column to `"@id:hubspot"`. It makes re-runs safe. A column holding the ids of
      linked records takes `"system"`: `"Associated Company IDs": {"field": "company", "system": "hubspot"}`.
@@ -49,10 +52,12 @@ is more complete.
    `--create-links` makes missing ones from the name alone; good for a flat spreadsheet, bad when
    a companies file is coming.
 5. **Try.** Add `--dry-run`. Read every reason for rows not imported and fix the map or the schema. Don't force past them.
+   Jobs can only be tried once their customers are really in: a link needs something to point at.
    For the few that are left ("TBD" as a price), `--keep-going` brings the record in and keeps what couldn't be read as a note on it.
 6. **Import**, one object at a time. A matching email, domain or other unique value fills only the empty fields
    (`--on-match update` overwrites instead). One `undo` reverses a whole import.
-7. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline`,
+   With no last-contact date in the file, "gone quiet" counts from when the record began. Tell them.
+7. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline --days 3650`,
    and show both side by side. Then run `check`: imports bring in duplicates. Offer to merge
    the certain ones.
 

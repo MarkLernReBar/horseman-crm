@@ -12,13 +12,16 @@ description: >
 Horseman has no screens of its own. It makes the one that is needed. Follow
 `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder.
 
-`crm.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py"`.
+`crm.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py"`, always with `--dir <CRM folder>`. A view is written to `out/` in the CRM folder unless `--out` says otherwise; send or show the user that file.
 
 ## Pick the smallest thing that answers
 
 1. **A sentence or a small table** in the reply. Most questions end here.
 2. **A saved view**, for something they will come back to or share.
 3. **Something bespoke**, when the blocks below can't say it: a map, a quote, a deck, a calculator, a board to plan on.
+
+"A page I can open any time" is a saved view, and the file is a snapshot of that moment: say so. For one that is always current, offer the live page (horseman-crm:live).
+"Nothing scheduled next", in SQL: `NOT EXISTS (SELECT 1 FROM task_on x JOIN tasks k ON k.id = x.task_id WHERE x.record_id = d.id AND k.done_at IS NULL)`.
 
 ## Saved views
 

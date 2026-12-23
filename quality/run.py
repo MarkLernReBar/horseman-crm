@@ -78,7 +78,7 @@ def solve(d, answer):
         c = crm.Crm(d)
         c.run(answer)
         c.commit()
-    return "Done."
+    return "Done. Who else should I know about?"
 
 
 def judge(d, checks, reply, start, before):

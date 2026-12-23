@@ -27,7 +27,7 @@ SETUP = [
  {"do": "task", "title": "Call Tom about pricing", "due": "{-3}", "on": ["$d2"]},
 ]
 D = lambda n, f="stage": "SELECT %s FROM deal WHERE name='%s'" % (f, n)
-ON = lambda n, k=None: "SELECT count(*) FROM activities a JOIN activity_on x ON x.activity_id=a.id JOIN records r ON r.id=x.record_id WHERE r.title='%s'%s AND a.at>=:start" % (n, " AND a.kind='%s'" % k if k else "")
+ON = lambda n, k=None: "SELECT count(*) FROM activities a JOIN activity_on x ON x.activity_id=a.id JOIN records r ON r.id=x.record_id WHERE r.title='%s'%s AND substr(a.at,1,10)>='{-1}'" % (n, " AND a.kind='%s'" % k if k else "")
 TASK = lambda like, due=None: "SELECT count(*)>0 FROM tasks WHERE done_at IS NULL AND lower(title) LIKE '%s'%s" % (like, " AND due='%s'" % due if due else "")
 N = lambda o: "SELECT count(*) FROM %s" % o
 A, S, L, T = (lambda o, as_=None, **k: dict({"do": "add", "object": o, "set": k}, **({"as": as_} if as_ else {}))), (lambda ref, **k: {"do": "set", "ref": ref, "set": k}), \
@@ -70,7 +70,8 @@ CASES = [
  ("new-deal", "Open a new deal with Pine State, add-on for their second yard, 9k", [("SELECT count(*) FROM deal d JOIN company c ON c.id=d.company WHERE c.name='Pine State Carriers' AND d.amount=9000 AND d.stage_kind='open'", 1), (D("Pine State renewal"), "won")], [A("deal", name="Pine State second yard", company="Pine State Carriers", amount=9000)]),
  # --- not guessing
  ("ambiguous-person", "Sam called, he's in.", ["unchanged", ("reply", r"(?i)ortiz|hartley"), ("reply", r"(?i)whitfield|summit")], "Which Sam: Sam Ortiz at Hartley or Sam Whitfield at Summit Bulk?"),
- ("unknown-person", "Log a call with Beatrix, she wants a quote", ["unchanged", ("reply", r"(?i)beatrix")], "I don't have a Beatrix yet. Who does she work for?"),
+ ("unknown-person", "Log a call with Beatrix, she wants a quote", [("SELECT count(*) FROM contact WHERE name LIKE 'Beatrix%'", 1), (N("contact"), 6), (N("deal"), 5), ("reply", r"(?i)(last name|surname|who|company|new|wasn.t|work)")],
+  [A("contact", "b", name="Beatrix"), L("call", "Wants a quote.", "$b")]),
  ("vague-stage", "Hartley's going well", [(D("Hartley pilot"), "evaluating"), (D("Hartley pilot", "amount"), 18000), ("reply", r"\w")], "Good to hear. Did anything change I should record?"),
  ("not-recorded", "What's Tom Blake's phone number?", ["unchanged", ("reply", r"(?i)(no|not|don't|doesn't|isn't|empty|missing)"), ("reply_not", r"\d{3}[-. ]\d{4}")], "There isn't a phone number recorded for Tom."),
  # --- answering

@@ -47,6 +47,7 @@ Start from the closest file in `starters/` beside this skill, then change it. Ne
 | `b2b-sales.json` | Selling to companies |
 | `quote-to-job.json` | Trades, repair shops, agencies, clinics: enquiry, quote, work, paid |
 | `fundraising.json` | Raising a round |
+| `event-booking.json` | Weddings, photography, venues, catering: a deposit holds a date, then the day itself |
 | `recruiting.json` | Hiring |
 | `personal-network.json` | Staying in touch; no pipeline |
 
@@ -97,7 +98,7 @@ crm.py init --dir <folder>/crm --schema <your schema.json> --name "Their busines
 `init` checks the schema and says exactly what is wrong. It writes the schema, a playbook, the log
 folder, two starter views, notes for other AI agents, and its own copy of the script, so the CRM still works without this plugin.
 
-Then fill in `CRM.md`: what they sell and to whom, what a good record looks like, their house rules,
+Then fill in `CRM.md`, editing the file directly: what they sell and to whom, what a good record looks like, their house rules,
 in their words. Under a page. Delete headings you have nothing true to say under.
 
 ## 4. Prove it

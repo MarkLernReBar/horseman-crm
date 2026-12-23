@@ -190,6 +190,9 @@ def draft(m, c, o, heads, rows):
     for names in (lambda f, d: [key(f)], lambda f, d: [key(x) for x in GUESS.get(f, "").split("|") if x]):
         for f, d in fs.items():
             h = next((by[n] for n in names(f, d) if n in by and by[n] not in out), None)
+            if f == "on" and not t and not h:  # who it was with: a column of email addresses, or one that says so
+                h = next((x for x in heads if x not in out and (key(x) in ("who", "with", "person", "people", "contacts", "customer", "client", "attendees") or
+                          sum("@" in r[x] for _, r in rows) * 2 > len(rows))), None)
             if f in used or d["type"] == "formula" or not h:
                 continue
             used.add(f)
@@ -210,6 +213,8 @@ def draft(m, c, o, heads, rows):
             elif h not in out and len(money) == 1 and money[0] not in used and (re.search(r"[$\u20ac\u00a3]", h) or set(k.split()) & {"price", "quote", "amount", "value", "cost", "total", "budget", "fee"}):
                 out[h] = money[0]
                 used.add(money[0])
+            elif h not in out and k in ("last activity date", "last activity", "last contacted", "last contact", "last contact date"):
+                out[h] = "@last"
             elif h not in out and k in ("notes", "note", "comments", "comment", "remarks", "details") and any(r.get(h) for _, r in rows):
                 out[h] = "@note"
     for h in heads:  # "Associated Contact IDs", "AccountId": the linked record's id in the old system
@@ -234,12 +239,31 @@ def draft(m, c, o, heads, rows):
     return out
 
 
+def glance(m, heads, rows, sheets, guess, first):
+    print(first)
+    if len(sheets) > 1:
+        print("sheets: %s. Choose one with --sheet" % ", ".join(sheets))
+    T = []
+    for h in heads:
+        vs = [r[h] for _, r in rows if r[h]]
+        dv = list(dict.fromkeys(vs))
+        to = guess.get(h, "")
+        T.append([h, "%d%%" % round(100 * len(vs) / max(1, len(rows))), len(dv), " | ".join(x[:60] for x in (dv[:8] if len(dv) <= 12 else dv[:3])).replace("\n", " "), to["field"] if isinstance(to, dict) else to])
+    print(m.table(["column", "filled", "distinct", "values", "guess"], T, 90))
+
+
+def look(a, m):
+    """What is in a file, before there is a CRM to put it in."""
+    heads, rows, sheets = read_table(a.file, a.sheet, m.CrmError)
+    glance(m, heads, rows, sheets, {}, "%d rows. There is no CRM here yet, so this only shows what is in the file. Design one around it, then import." % len(rows))
+
+
 def check_map(m, c, o, mp, heads):
     Err = m.CrmError
     if not isinstance(mp, dict) or not mp:
         raise Err("the map must be an object: {\"Column\": \"field\"}")
     out, errs = [], []
-    for h, to in mp.items():
+    for h, to in ((h, t) for h, x in mp.items() for t in (x if isinstance(x, list) else [x])):  # a column can feed several fields
         if to in (None, ""):
             continue
         t = dict(to) if isinstance(to, dict) else {"field": to}
@@ -249,8 +273,8 @@ def check_map(m, c, o, mp, heads):
         elif not isinstance(f, str) or not f or set(t) - KEYS or not isinstance(t.get("values") or {}, dict) or any(not isinstance(t.get(k, "x"), str) for k in ("join", "system", "object", "split")):
             errs.append("'%s': write a field name, or {\"field\": ..., with any of %s}" % (h, ", ".join(sorted(KEYS - {"field"}))))
         elif f.startswith("@"):
-            if o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note") and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
-                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record) and @id:hubspot (its id there)" % (h, f))
+            if o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note", "@last") and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
+                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record), @last (when they were last in touch) and @id:hubspot (its id there)" % (h, f))
         elif o in HISTORY:
             if f not in HISTORY[o]:
                 errs.append("'%s': %s take %s" % (h, o, ", ".join(HISTORY[o])))
@@ -309,16 +333,7 @@ def cmd_import(a, c, m):
         raise Err("no table in that file%s" % ("; it has these sheets: " + ", ".join(sheets) if len(sheets) > 1 else ""))
     if not a.map:
         g = draft(m, c, o, heads, rows)
-        print("%d rows. Nothing imported: this is a look at the file. Write a map and run again with --map." % len(rows))
-        if len(sheets) > 1:
-            print("sheets: %s. Choose one with --sheet" % ", ".join(sheets))
-        T = []
-        for h in heads:
-            vs = [r[h] for _, r in rows if r[h]]
-            dv = list(dict.fromkeys(vs))
-            to = g.get(h, "")
-            T.append([h, "%d%%" % round(100 * len(vs) / max(1, len(rows))), len(dv), " | ".join(x[:60] for x in (dv[:8] if len(dv) <= 12 else dv[:3])).replace("\n", " "), to["field"] if isinstance(to, dict) else to])
-        print(m.table(["column", "filled", "distinct", "values", "guess"], T, 90))
+        glance(m, heads, rows, sheets, g, "%d rows. Nothing imported: this is a look at the file. Write a map and run again with --map." % len(rows))
         print("\ndraft map:\n" + json.dumps(g, ensure_ascii=False, indent=1))
         return
     with open(a.map, encoding="utf-8-sig") as f:
@@ -331,13 +346,13 @@ def cmd_import(a, c, m):
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
     seen = {x["src"] for x in list(c.tasks.values()) + list(c.acts.values()) if not x["deleted"]} if o in HISTORY else set()
-    noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if any(t["field"] == "@note" for _, t in mp) else set()
+    noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if any(t["field"] in ("@note", "@last") for _, t in mp) else set()
     if o == "activities":
         for x in c.acts.values():
             if not x["deleted"] and x["src"] == src:
                 seen |= {(x["text"], x["kind"], i, w) for i in x["on"] for w in (x["at"][:16], None)}
     for line, r in rows:
-        vals, at, ext, lost, says = {}, None, [], [], []
+        vals, at, ext, lost, says, last = {}, None, [], [], [], None
         for h, t in mp:
             f = t["field"]
             vs = values(t, r[h]) if r[h] else []
@@ -347,6 +362,8 @@ def cmd_import(a, c, m):
                 at = at or vs[0]
             elif f == "@note":
                 says.append((h, plain(r[h])))
+            elif f == "@last":
+                last = vs[0]
             elif f.startswith("@id:"):
                 ext += [f[4:] + ":" + x for x in vs]
             elif f == "on" and o in HISTORY:
@@ -387,6 +404,9 @@ def cmd_import(a, c, m):
                               "force": a.force, "create_links": a.create_links, "_past": True, "ext": ext}], quiet=True)[0]
             n[what] += 1
             kinds = c.schema.get("activity_kinds") or ["note"]
+            if last and (i, "Last in touch, says the old system.") not in noted:
+                noted.add((i, "Last in touch, says the old system."))
+                c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": last, "_past": True, "force": True, "text": "Last in touch, says the old system."}], quiet=True)
             for h, x in says:
                 x = x if len(says) == 1 else "%s: %s" % (h, x)
                 if (i, x) not in noted:
@@ -416,7 +436,9 @@ def cmd_import(a, c, m):
         why.setdefault(re.sub(r"'[^']*'|\b[a-z_]+_[2-9a-z]{9}\b", "*", x.split("\n")[0]), []).append((k, x))
     for ps in sorted(why.values(), key=len, reverse=True)[:12]:
         print("  %d row(s), first is line %d: %s" % (len(ps), ps[0][0], ps[0][1].replace("\n", " ")[:300]))
-    if bad and o not in HISTORY and not a.keep_going:
+    if any("yet. " in x for _, x in bad):
+        print("links need something to point at: bring those records in first, or map the odd spellings with \"values\"")
+    elif bad and o not in HISTORY and not a.keep_going:
         print("--keep-going brings those in too, with what can't be read kept as a note on the record")
     if a.dry_run:
         return print("dry run: nothing written")

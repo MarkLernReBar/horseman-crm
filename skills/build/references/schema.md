@@ -30,7 +30,7 @@
 ```
 
 - `title` (required): the text field people call it by.
-- `value`: the money or number field that `pipeline` adds up.
+- `value`: the money or number field that `pipeline` adds up. Not a formula: use a field someone fills in.
 - `stale_days`: silence limit for objects without stages, or stages without their own.
 - `allow_same_name`: turn on for people when shared names are common.
 - `was`: former names, so old entries follow.
@@ -57,7 +57,7 @@ Names use lowercase letters, digits and underscores. SQL words such as `order` a
 Add to any of them: `many` (a list), `unique` (blocks duplicates; also works as a way to look the record up),
 `required` (reported when missing, does not block), `default`, `was`,
 `from` (the system that owns it, e.g. `"stripe"`; only changes sourced from there are accepted).
-Add to dates: `deadline` (appears in the brief from 14 days before until the record closes).
+Add to dates: `deadline` (appears in the brief from 14 days before until the record closes). A renewal is on a record that is already won: use a rule with `date` and `days_before` for it.
 
 ## Stages
 

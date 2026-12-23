@@ -605,6 +605,48 @@ class Damage(Base):
         self.assertIsNone(crm.growing(c))
         self.assertNotIn("GROWING", self.ok("brief"))
 
+    def test_what_fresh_sessions_tripped_over(self):
+        self.ok("add", "company", "name=Acme")
+        self.ok("add", "deal", "name=Pilot", "company=Acme", "amount=5", "problem=x")
+        for t in ("first", "second"):  # an everyday source is not an id
+            self.assertIn("logged", self.ok("log", "call", t, "--on", "Pilot", "--source", "told by user"))
+        self.assertIn("already", self.ok("log", "call", "first", "--on", "Pilot", "--source", "told by user"))
+        self.ok("log", "email", "one", "--on", "Pilot", "--source", "gmail:1")
+        self.assertIn("already", self.ok("log", "email", "same mail, other words", "--on", "Pilot", "--source", "gmail:1"))
+        self.assertEqual(self.rows("SELECT count(*) n FROM activities"), [{"n": 3}])
+        self.assertIn("3 on the records linked", self.ok("get", "Acme"))
+
+        def enter(s):
+            s["objects"]["deal"]["fields"]["stage"]["options"][1]["on_enter"] = {"task": "Kick off with {company} on {title}", "in_days": 3}
+        self.edit_schema(enter)
+        day = (date.today() - timedelta(20)).isoformat()
+        self.ok("set", "Pilot", "stage=evaluating", "--at", day)
+        t = self.rows("SELECT title, due FROM tasks")[0]
+        self.assertEqual(t["title"], "Kick off with Acme on Pilot")
+        self.assertLessEqual(t["due"], (date.today() + timedelta(1)).isoformat())
+        self.ok("edit_task", "Kick off", "--due", "2099-01-02", "--title", "Kickoff")
+        self.ok("done", "Kickoff")
+        self.assertEqual(self.rows("SELECT due FROM tasks WHERE title='Kickoff'"), [{"due": "2099-01-02"}])
+        self.assertIn("deal also has stage_since", self.ok("schema", "show"))
+        f = os.path.join(self.tmp, "a.csv")
+        save(f, "Job,Customer\nRewire,Acme\n")
+        m = os.path.join(self.tmp, "m.json")
+        save(m, {"Job": "name", "Customer": ["company", {"field": "name", "join": " - "}]})
+        self.ok("import", "deal", f, "--map", m)
+        self.assertEqual(self.rows("SELECT name FROM deal WHERE name LIKE 'Rew%'"), [{"name": "Rewire - Acme"}])
+        r = subprocess.run([sys.executable, PY, "--dir", self.d, "find", "Acme"], capture_output=True, text=True, encoding="utf-8")
+        self.assertIn("Acme", r.stdout + r.stderr)
+        self.ok("set", "Pilot", "stage=lost", "lost_reason=price", "--at", "2024-01-01", "--force")
+        self.assertIn("1 lost before that", self.ok("pipeline"))
+        save(f, "Name,Last Activity Date\nOld Co,2025-01-05\n")
+        self.assertIn("@last", self.ok("import", "company", f))
+        save(m, {"Name": "name", "Last Activity Date": "@last"})
+        self.ok("import", "company", f, "--map", m)
+        self.assertEqual(self.rows("SELECT substr(last_activity_at,1,10) d FROM company WHERE name='Old Co'"), [{"d": "2025-01-05"}])
+        home, self.d = self.d, os.path.join(self.tmp, "nowhere")
+        self.assertIn("no CRM here yet", self.ok("import", "job", f))
+        self.d = home
+
     def test_changing_many_at_once(self):
         self.batch(*[{"do": "add", "object": "deal", "set": {"name": "D%d" % i, "amount": i}} for i in range(20)])
         self.assertIn("10 would change", self.ok("change", "deal", "--where", "amount>=10", "problem=slow", "--dry-run"))

@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -394,7 +394,7 @@ def _validate_schema(s):
         if len(stages) > 1:
             e.append("object '%s' has two stage fields; use one stage, and choice for the other" % on)
         if o.get("value") and (o["value"] not in fs or fs[o["value"]].get("type") not in ("money", "number")):
-            e.append("object '%s': \"value\" must name a money or number field" % on)
+            e.append("object '%s': \"value\" must name a money or number field (not a calculated one)" % on)
         derived = {stages[0] + x for x in ("_since", "_kind", "_p")} if stages else set()
         for fn, d in fs.items():
             w = "%s.%s" % (on, fn)
@@ -1170,25 +1170,36 @@ class Crm:
         st = next(x for x in self.objects[o]["fields"][sf]["options"] if x["name"] == new)
         miss = [n for n in as_list(st.get("needs")) if after.get(n) in (None, "", [])]
         if miss and not force:
-            raise Blocked("can't move to '%s' yet: it needs %s. Fill %s in with the same change, or force it." % (
+            raise Blocked("can't move to '%s' yet: it needs %s. Fill %s in with the same change. Force it only if the owner says so." % (
                 new, ", ".join(miss), "them" if len(miss) > 1 else "it"))
         return st
 
-    def _entered(self, i, st, src):
+    def fill(self, i, v):
+        """Text of a rule, with {title}, {today} and the record's own fields put in."""
+        if isinstance(v, list):
+            return [self.fill(i, x) for x in v]
+        r = self.recs[i]
+        fs = self.objects[r["o"]]["fields"]
+        return v if not isinstance(v, str) else re.sub(r"\{([a-z0-9_]+)\}", lambda m: {
+            "title": self.title(i), "today": self.today().isoformat(), "id": i}.get(m[1]) or (
+            self.show(fs[m[1]], r["f"].get(m[1])) if m[1] in fs else m[0]), v)
+
+    def _entered(self, i, st, src, at=None):
         oe = (st or {}).get("on_enter")
         if oe:
             r = self.recs[i]
             owner = next((r["f"][f] for f, d in self.objects[r["o"]]["fields"].items()
                           if d["type"] == "person" and not d.get("many") and r["f"].get(f)), self.who)
-            title = oe["task"].replace("{title}", self.title(i))
-            due = (self.today() + timedelta(int(oe.get("in_days", 0)))).isoformat()
+            title = self.fill(i, oe["task"])
+            start = min(self.local_day(at), self.today()) if at else self.today()  # entered late: count from when it happened
+            due = max(self.today(), start + timedelta(int(oe.get("in_days", 0)))).isoformat()
             t = new_id("task")
             self.emit("task", id=t, set={"title": title, "due": due, "owner": owner}, on=[i], src=src)
             self.notes.append("task '%s' due %s (%s)" % (title, due, t))
         if (st or {}).get("kind") in ("won", "lost"):
             left = [t for t in self.tasks.values() if i in t["on"] and not t["done"] and not t["deleted"]]
             if left:
-                self.notes.append("%d task(s) still open on '%s'" % (len(left), self.title(i)))
+                self.notes.append("still open on '%s': %s. Finish the ones this settles" % (self.title(i), "; ".join("%s (%s)" % (t["title"], t["id"]) for t in left[:6])))
 
     def run(self, ops, quiet=False):
         """The single write path. Every change in the CRM goes through here."""
@@ -1321,7 +1332,7 @@ class Crm:
             r, i = finish(), new_id(o)
             self.emit("put", id=i, o=o, set={k: v for k, v in r["set"].items() if v is not None},
                       add=r["add"] or None, src=src, at=at, ext=ext or None)
-            self._entered(i, st, src)
+            self._entered(i, st, src, at)
             if not past:
                 self._fire(op, i, "created")
                 for f in list(self.recs[i]["f"]):
@@ -1366,7 +1377,7 @@ class Crm:
                 return i, "unchanged"
             owned(o, {k for m in r.values() for k in m})
             self.emit("put", id=i, set=r["set"] or None, add=r["add"] or None, rm=r["rm"] or None, src=src, at=at, ext=ext or None)
-            self._entered(i, st, src)
+            self._entered(i, st, src, at)
             if not op.get("_past"):
                 for f in {k for m in r.values() for k in m}:
                     self._fire(op, i, "changed", f)
@@ -1384,7 +1395,9 @@ class Crm:
             if not on:
                 raise CrmError('an activity needs "on": who or what it was about')
             if src and not force:
-                same = [a for a in self.by_src_list(src) if a["kind"] == k and not a["deleted"] and set(on) & set(a["on"])]
+                # an id ("gmail:18c") names one thing; "call with Jo" can be the source of many
+                one = re.match(r"^(?!import:|rule:)[a-z][a-z0-9_-]*:\S+$", src)
+                same = [a for a in self.by_src_list(src) if (one or a["text"] == str(op["text"]).strip()) and a["kind"] == k and not a["deleted"] and set(on) & set(a["on"])]
                 if same:
                     return same[0]["id"], "already logged"
             i = new_id("act")
@@ -1528,12 +1541,7 @@ class Crm:
     def _act(self, ru, i, src):
         r, fs = self.recs[i], self.objects[self.recs[i]["o"]]["fields"]
 
-        def fill(v):
-            if isinstance(v, list):
-                return [fill(x) for x in v]
-            return v if not isinstance(v, str) else re.sub(r"\{([a-z0-9_]+)\}", lambda m: {
-                "title": self.title(i), "today": self.today().isoformat(), "id": i}.get(m[1]) or (
-                self.show(fs[m[1]], r["f"].get(m[1])) if m[1] in fs else m[0]), v)
+        fill = lambda v: self.fill(i, v)
         for a in ru["then"]:
             if "task" in a:
                 own = a.get("owner") or next((r["f"][f] for f, d in fs.items() if d["type"] == "person" and not d.get("many") and r["f"].get(f)), None)
@@ -1906,16 +1914,16 @@ def schema_text(c):
                 L.append("      . " + " | ".join(d["options"]))
     L.append("""
 SQL tables: one per object above, with its fields as columns, plus id, created_at, created_by, updated_at,
-last_activity_at, and for a stage field S: S_since, S_kind (open/won/lost), S_p. Link columns hold ids; "many"
+last_activity_at (all in UTC)%s. Link columns hold ids; "many"
 fields hold JSON lists (use json_each). Also: records(id, object, title), links(from_id, field, to_id),
 activities(id, at, kind, text, by, source), activity_on(activity_id, record_id),
 tasks(id, title, due, owner, done_at, created_at, repeats), task_on(task_id, record_id),
 changes(at, by, record_id, field, old, new, tx, source), external(record_id, system, external_id),
-syncs(system, at, cursor, note).""")
+syncs(system, at, cursor, note).""" % "".join("; %s also has %s_since, %s_kind (open/won/lost), %s_p" % (n, f, f, f) for n, f in c.stage_of.items() if f))
     for ru in c.rules:
         L.append("rule '%s': when %s%s then %s" % (ru["name"], json.dumps(ru["when"]), " if %s" % json.dumps(ru["if"]) if ru.get("if") else "", json.dumps(ru["then"])))
     for k, v in (s.get("systems") or {}).items():
-        L.append("system %s: %s  (last pull %s)" % (k, json.dumps(v, ensure_ascii=False), (c.syncs.get(k) or {}).get("at") or "never"))
+        L.append("system %s: %s%s" % (k, json.dumps(v, ensure_ascii=False), "" if k == "database" else "  (last pull %s)" % ((c.syncs.get(k) or {}).get("at") or "never")))
     for kind, ext in (("views", ".json"), ("plays", ".md")):
         d = os.path.join(c.root, kind)
         got = sorted(x[:-len(ext)] for x in os.listdir(d) if x.endswith(ext)) if os.path.isdir(d) else []
@@ -1979,6 +1987,9 @@ def schema_diff(c, new):
             if not bad:
                 msgs.append("change %s.%s" % (t, g))
         msgs += ["add %s.%s (%s)" % (t, f, d["type"]) for f, d in fn.items() if f not in fo and not as_list(d.get("was"))]
+    rules = lambda s: {r["name"]: r for r in s.get("rules") or []}
+    a, b = rules(c.schema), rules(new)
+    msgs += ["add rule '%s'" % n for n in b if n not in a] + ["remove rule '%s'" % n for n in a if n not in b] + ["change rule '%s'" % n for n in b if n in a and a[n] != b[n]]
     msgs += ["add object %s" % n for n, o in news.items() if n not in olds and not any(x in olds for x in as_list(o.get("was")))]
     return msgs, risky
 
@@ -2131,7 +2142,9 @@ def cmd_get(a, c):
         print("linked %s: %s%s" % (k, "; ".join("%s (%s)" % (c.title(z), z) for z in ids[:10]), " and %d more" % (len(ids) - 10) if len(ids) > 10 else ""))
     for t in tasks:
         print("open task: %s  due %s  %s  (%s)" % (t["title"], t["due"] or "-", t["owner"] or "", t["id"]))
-    print("activity (%d):" % len(acts) if acts else "activity: none")
+    near = {z for ids in inc.values() for z in ids} if not acts else set()
+    near = [x for x in c.acts.values() if not x["deleted"] and near & set(x["on"])]
+    print("activity (%d):" % len(acts) if acts else "activity: none here%s" % ("; %d on the records linked above, the last on %s. Get those too" % (len(near), max(c.local_day(x["at"]) for x in near)) if near else ""))
     for x in acts[:a.limit]:
         print("  %s %s: %s%s  (%s)" % (c.local_day(x["at"]), x["kind"], x["text"], "  [%s]" % x["src"] if x["src"] else "", x["id"]))
 
@@ -2303,8 +2316,10 @@ def cmd_pipeline(a, c):
                 wt = None if wt is None or row["weighted"] is None else wt + row["weighted"]
             rows.append(row)
         won, lost = (sum(r["count"] for r in rows if r["kind"] == k) for k in ("won", "lost"))
+        kinds = [c.stage_kind(r) for r in rs]
+        older = (kinds.count("won") - won, kinds.count("lost") - lost)
         out[n] = {"stages": rows, "open_value": tot if vf else None, "weighted_value": wt if vf else None, "won": won, "lost": lost,
-                  "win_rate": round(won / (won + lost), 3) if won + lost else None, "closed_window_days": a.days}
+                  "win_rate": round(won / (won + lost), 3) if won + lost else None, "closed_window_days": a.days, "closed_before_that": {"won": older[0], "lost": older[1]}}
     if a.json:
         return dump(out)
     for n, d in out.items():
@@ -2315,6 +2330,9 @@ def cmd_pipeline(a, c):
         if d["open_value"] is not None:
             print("open %s%s" % (m(d["open_value"]), ", weighted " + m(d["weighted_value"]) if d["weighted_value"] is not None else ""))
         print("win rate %s (%d won, %d lost)\n" % ("%.0f%%" % (100 * d["win_rate"]) if d["win_rate"] is not None else "n/a", d["won"], d["lost"]))
+        e = d["closed_before_that"]
+        if e["won"] or e["lost"]:
+            print("not counted above: %d won and %d lost before that. Use --days 3650 for all of them\n" % (e["won"], e["lost"]))
 
 
 def cmd_check(a, c):
@@ -2728,6 +2746,11 @@ def cmd_purge(a, c):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    early = []
+    while len(argv) > 2 and argv[0] in ("--dir", "--as"):  # before the command is fine too
+        early, argv = early + argv[:2], argv[2:]
+    argv = argv[:1] + early + argv[1:]
     p = argparse.ArgumentParser(prog="crm.py", description="Horseman CRM: a CRM that lives in a folder.")
     p.add_argument("--version", action="version", version=VERSION)
     both = argparse.ArgumentParser(add_help=False)
@@ -2755,6 +2778,8 @@ def main(argv=None):
     cmd("log", "log an activity: log call 'What was said' --on jo@x.com --on 'Big deal'", A("kind"), A("text"), A("--on", action="append", required=True), A("--at"), SRC, F, DRY)
     cmd("task", "add a task: task 'Send quote' --due +3d --on jo@x.com", A("title"), A("--due"), A("--owner"), A("--every", help="brings it back when done: 2w, 1m, 3m, 1y"), A("--on", action="append"), SRC, DRY)
     cmd("done", "finish a task", A("ref"))
+    cmd("reopen", "bring a finished task back", A("ref"))
+    cmd("edit_task", "change a task: edit_task 'Send quote' --due +2d", A("ref"), A("--title"), A("--due"), A("--owner"), A("--every"), A("--on", action="append"))
     cmd("batch", "many changes as one, from a JSON list (file or stdin)", A("file", nargs="?", default="-"), DRY)
     cmd("get", "one record with its links, tasks and activity", A("ref"), A("--limit", type=int, default=10), J)
     cmd("find", "search records and activity text", A("text", nargs="+"), A("--limit", type=int, default=20))
@@ -2809,7 +2834,13 @@ def main(argv=None):
             with folder_lock(root):
                 part("db").cmd_db(a, lambda: Crm(root, a.who), sys.modules[__name__], root)
             return 0
-        root = find_root(a.dir)
+        try:
+            root = find_root(a.dir)
+        except CrmError:
+            if a.cmd != "import" or a.map:
+                raise
+            part("import").look(a, sys.modules[__name__])
+            return 0
         if a.cmd == "upgrade":
             install_self(root)
             print("the folder now has crm.py " + VERSION)
@@ -2836,6 +2867,7 @@ def main(argv=None):
                         "set": lambda: {"ref": a.ref, "set": kv(a.fields), "create_links": a.create_links},
                         "log": lambda: {"kind": a.kind, "text": a.text, "on": a.on},
                         "task": lambda: {"title": a.title, "due": a.due, "owner": a.owner, "on": a.on, "every": a.every},
+                        "edit_task": lambda: dict({"ref": a.ref}, **{k: v for k, v in (("title", a.title), ("due", a.due), ("owner", a.owner), ("every", a.every), ("on", a.on)) if v is not None}),
                         "merge": lambda: {"keep": a.keep, "drop": a.drop}}.get(a.cmd, lambda: {"ref": a.ref})()]
                 ops[0]["do"] = a.cmd
                 for k, v in (("source", g("source")), ("force", g("force")), ("at", g("at")), ("ext", g("ext"))):

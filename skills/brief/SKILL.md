@@ -42,6 +42,8 @@ Do this for every call in the user's calendar with someone outside their busines
    `[{"id":"gcal:<event id>","at":"2026-03-04T14:00:00-05:00","title":"Hartley: contract","with":["dana@hartley.com","Hartley rollout"],"goal":"...","last":"...","owed":["..."],"ask":["..."]}]`.
    A moved event keeps its id and is replaced. A cancelled one: leave it out by saving nothing, and it drops off after its time.
 
+**Asked about one call** ("I'm calling Dana in ten minutes")? Do steps 2 and 3 for it and answer in half a page at most. No calendar is needed, and nothing is saved.
+
 If the user owes something for a call today, say so first, and offer to draft it now.
 
 ## Pipeline review
@@ -58,11 +60,6 @@ Run `pipeline` and `brief --json`, and `changes` through `sql` for what moved si
 
 The weighted total is only as good as the `p` values someone chose. If there is enough history, compare them with real
 win rates and suggest better ones.
-
-## Before a call
-
-`get` the person, their company and the open deal. Give: who they are, where things stand, what was promised by each
-side and whether it was done, what they care about in their words, and one goal for the call. Half a page at most.
 
 ## Clean-up
 

@@ -554,7 +554,8 @@
         own = Object.entries(s.objects[r.o].fields)
           .filter(([f, d]) => d.type === 'person' && !d.many && r.f[f])
           .map(([f]) => r.f[f])[0]
-      const ti = st.on_enter.task.replace('{title}', title(s, i)),
+      const fs = s.objects[r.o].fields,
+        ti = st.on_enter.task.replace(/\{([a-z0-9_]+)\}/g, (all, f) => (f === 'title' ? title(s, i) : f === 'today' ? today(s) : fs[f] ? show(s, fs[f], r.f[f]) : all)),
         due = plus(today(s), Number(st.on_enter.in_days || 0))
       emit({ op: 'task', id: id('task'), set: { title: ti, due, owner: own || who }, on: [i] })
       lines.push('Task: ' + ti + ', due ' + due)

@@ -78,7 +78,7 @@ Those names are an example. Use the ones in this schema. Operations:
 `restore` (ref), `merge` (keep, drop). `add` and `set` also take `ext`, the record's id in another system:
 `{"hubspot":"123"}`. After that `hubspot:123` finds it. All take `source`, `at` and `force`. In `set`, `"tags+"`
 adds to a list field, `"tags-"` removes, and `""` clears. For a single `log` or `add` with text from
-someone else, use `batch` too.
+someone else, use `batch` too. As single commands they take flags: `task "Send terms" --due 2026-03-06 --on "Acme pilot"`, `set "Acme pilot" amount=9000 --source "call with Jo"`, `edit_task "Send terms" --due +2d`.
 
 **Something regular** ("call her every six weeks") is a task with `every`: `6w`, `1m`, `3m`, `1y`. Doing it makes the next one.
 **The same change to many**: `change deal --where "owner='sam'" owner=ana --dry-run`. Show the count and names, then run it without `--dry-run`.
@@ -88,7 +88,11 @@ first. Then say in a line or two what was saved, including anything you worked o
 cheap. Ask first only when:
 - you can't tell which record they mean,
 - the stage, amount or close date is your reading and not their statement,
-- a record would be deleted, purged or merged, or more than about 10 records would change.
+- a record would be deleted, purged or merged and they didn't name it themselves, or more than about 10 records would change. Asked to "delete the Summit trial"? Do it and say it can be restored.
+
+A new deal or job starts in the first stage unless they say otherwise. Someone new with only a first name: search, then add them, log it, and ask who they are. Losing the call is worse than an incomplete name.
+"It's going well" is not news: don't log it, ask what changed.
+If they say what happened earlier ("sent the quote last Tuesday"), give that day as `at` on the `add` or `set` too, so ages and follow-ups count from it. When a win or a call settles an open task, mark it `done` or ask.
 
 **When the script stops you, look. Don't force.**
 - *Possible duplicate*: `get` the match. Same one? `set` it. Truly different? `--force`.
@@ -103,7 +107,7 @@ objections. `at` is when it happened, not now. Put it on the person *and* the de
 **Every open deal or job should have a next step.** If a call ends without one, say so and suggest one.
 
 **Record sources.** `source` says where a fact came from: `gmail:<message id>`, a link, "call with
-Jo". An activity with a source already logged on that record is not logged twice.
+Jo". An id like `gmail:18c2` logs once per record, however often a sweep sees it.
 
 ## Trust
 
