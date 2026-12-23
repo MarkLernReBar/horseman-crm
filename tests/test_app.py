@@ -193,6 +193,23 @@ class Cloud(Base):
         self.assertNotIn("Secret", json.dumps(db.d))
         self.assertIn("Other", json.dumps(db.d))
 
+    def test_erased_people_do_not_come_back(self):
+        db = FakeDb()
+        self.ok("add", "contact", "name=Jo", "email=jo@acme.com")
+        self.push(db)
+        home, other = self.d, os.path.join(self.tmp, "other")
+        self.d = other
+        self.ok("cloud", "in", *db.dump(self.tmp))
+        self.d = home
+        self.ok("purge", "jo@acme.com", "--confirm")
+        self.ok("cloud", "in", *db.dump(self.tmp))  # the page still has her
+        self.assertNotIn("jo@acme", test_crm.read(os.path.join(self.d, "log", "me.jsonl")))
+        self.push(db)
+        self.d = other  # and another copy forgets her too
+        self.ok("cloud", "in", *db.dump(self.tmp))
+        self.assertNotIn("jo@acme", test_crm.read(os.path.join(self.d, "log", "me.jsonl")))
+        self.d = home
+
     def test_prepared_calls_travel_and_are_forgotten(self):
         self.ok("add", "company", "name=Acme", "domain=acme.com")
         self.ok("add", "contact", "name=Jo Marsh", "email=jo@acme.com", "company=Acme")

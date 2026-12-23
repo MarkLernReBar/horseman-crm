@@ -9,7 +9,7 @@
 | `timezone` | e.g. `"America/New_York"`. Decides what "today" and "overdue" mean |
 | `phone_prefix` | Added to numbers written without one, e.g. `"+1"` |
 | `date_order` | `"mdy"` or `"dmy"`, for dates like 03/04/2027. Without it those are refused |
-| `people` | `[{"id":"ana","name":"Ana Ruiz","email":"ana@x.com"}]`. With two or more, every write needs `--as` |
+| `people` | `[{"id":"ana","name":"Ana Ruiz","email":"ana@x.com"}]`. With two or more, every write needs `--as`. For a database copy: `"sees": "own"`, `"takes_leads": true` (see the grow skill) |
 | `activity_kinds` | What can be logged, e.g. `["note","call","email","site visit"]` |
 | `rules` | What happens by itself: see the extend skill |
 | `systems` | Connected systems and what each owns: see the connect skill |

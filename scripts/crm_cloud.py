@@ -15,16 +15,16 @@ PACK_AT = 300  # recent changes before they are packed together
 META = ("schema", "playbook", "views", "plays", "computed") + tuple("computed%d" % n for n in range(2, 41))
 
 
-def _state(root):
-    p = os.path.join(root, ".cloud.json")
+def _state(root, name=".cloud.json"):
+    p = os.path.join(root, name)
     if os.path.isfile(p):
         with open(p, encoding="utf-8") as f:
             return json.load(f)
     return {"slug": None, "known": {}, "meta": {}, "logdocs": {}, "basedocs": {}, "bases": 0}
 
 
-def _save(m, root, st):
-    m.write_json(os.path.join(root, ".cloud.json"), st)
+def _save(m, root, st, name=".cloud.json"):
+    m.write_json(os.path.join(root, name), st)
 
 
 def _docs(paths):
@@ -84,9 +84,9 @@ def _read(m, i, d):
         return None
 
 
-def pull(m, root, files, slug):
+def pull(m, root, files, slug, name=".cloud.json"):
     """Bring the page's documents into the folder. Creates the folder the first time."""
-    st, evs, meta, new = _state(root), [], {}, 0
+    st, evs, meta, new = _state(root, name), [], {}, 0
     st["slug"] = slug or st["slug"]
     st["logdocs"], st["basedocs"] = {}, {}
     for i, d, ver in _docs(files):
@@ -117,7 +117,7 @@ def pull(m, root, files, slug):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     if fresh:
         with open(os.path.join(root, ".gitignore"), "w") as f:
-            f.write(".lock\n*.tmp\nout/\n__pycache__/\n.cloud.json\n")
+            f.write(".lock\n*.tmp\nout/\n__pycache__/\n.cloud.json\n.db.json\n")
         m.install_self(root)
     for k, v in meta.items():  # the page's copy wins unless the folder's has changed since the last sync
         j = v.get("j")
@@ -138,7 +138,14 @@ def pull(m, root, files, slug):
                 with open(os.path.join(root, k, n), "w", encoding="utf-8") as f:
                     f.write(body)
         st["meta"][k]["j"] = _meta(root, k)
-    have = {(e["tx"], e["n"]) for e in m.Crm(root, _anyone(root)).events()}
+    c = m.Crm(root, _anyone(root))
+    have = {(e["tx"], e["n"]) for e in c.events()}
+    # someone erased here stays erased, even if the other side hasn't heard yet; and someone erased there is erased here
+    told = {x for e in evs if e["op"] == "purge" for x in e["ids"]} - set(c.purged)
+    if told:
+        m.scrub(root, told)
+    gone = told | set(c.purged)
+    evs = [e for e in evs if e.get("id") not in gone and e.get("from") not in gone]
     by = {}
     for e in evs:
         st["known"][e["tx"]] = max(st["known"].get(e["tx"], 0), e["n"] + 1)
@@ -149,7 +156,7 @@ def pull(m, root, files, slug):
     for w, es in by.items():
         with open(os.path.join(root, "log", w + ".jsonl"), "a", encoding="utf-8", newline="\n") as f:
             f.writelines(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in es)
-    _save(m, root, st)
+    _save(m, root, st, name)
     return new, fresh
 
 

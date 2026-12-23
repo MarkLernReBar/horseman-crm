@@ -487,7 +487,7 @@ class Standalone(Base):
     def test_folder_works_without_the_plugin(self):
         r = subprocess.run([sys.executable, "crm.py", "add", "company", "name=Solo"], cwd=self.d, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(set(os.listdir(self.d)) - {".lock"}, {"crm.json", "CRM.md", "AGENTS.md", "crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_look.css", "log", "views", "plays", ".gitattributes", ".gitignore"})
+        self.assertEqual(set(os.listdir(self.d)) - {".lock"}, {"crm.json", "CRM.md", "AGENTS.md", "crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_db.py", "crm_look.css", "log", "views", "plays", ".gitattributes", ".gitignore"})
 
 
 class Values(unittest.TestCase):
@@ -596,6 +596,14 @@ class Damage(Base):
         self.no(3, "add", "deal", "name=Gutter", "company=Orr")
         self.no(3, "add", "deal", "name=Gutter")
         self.assertNotIn("DUPLICATE", self.ok("check"))
+
+    def test_says_when_a_database_would_help(self):
+        c = crm.Crm(self.d)
+        c.txs = {"tx": {"events": [0] * 150000}}
+        self.assertIn("150,000", crm.growing(c))
+        c.schema["systems"] = {"database": {"status": "declined"}}
+        self.assertIsNone(crm.growing(c))
+        self.assertNotIn("GROWING", self.ok("brief"))
 
     def test_changing_many_at_once(self):
         self.batch(*[{"do": "add", "object": "deal", "set": {"name": "D%d" % i, "amount": i}} for i in range(20)])

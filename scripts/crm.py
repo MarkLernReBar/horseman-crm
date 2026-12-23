@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -273,7 +273,7 @@ SETTINGS = {
               "options": ANY, "to": WORDS, "sql": WORD, "as": ('"money"', lambda v: v == "money")},
     "option": {"name": WORD, "means": WORD, "kind": WORD, "p": ("a chance from 0 to 1", lambda v: _count(v) and v <= 1), "needs": WORDS, "stale_days": DAYS, "on_enter": OBJ, "was": WORDS},
     "on_enter": {"task": WORD, "in_days": DAYS, "owner": WORD},
-    "person": {"id": WORD, "name": WORD, "email": WORDS},
+    "person": {"id": WORD, "name": WORD, "email": WORDS, "sees": ('"all" or "own"', lambda v: v in ("all", "own")), "takes_leads": YES},
     "rule": {"name": WORD, "when": OBJ, "if": OBJ, "then": ANY, "means": WORD},
     "when": {"object": WORD, "created": YES, "enters": WORD, "changed": WORD, "logged": ANY, "date": WORD, "days_before": DAYS, "days_after": DAYS, "quiet_days": DAYS},
     "then": {"task": WORD, "in_days": DAYS, "owner": WORD, "set": OBJ, "add": OBJ}}
@@ -1796,7 +1796,7 @@ def write_json(path, obj):
 def install_self(root):
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.abspath(root) != here:
-        for f in ("crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_look.css"):
+        for f in ("crm.py", "crm_views.py", "crm_cloud.py", "crm_inbox.py", "crm_import.py", "crm_db.py", "crm_look.css"):
             shutil.copyfile(os.path.join(here, f), os.path.join(root, f))
 
 
@@ -1833,7 +1833,7 @@ def cmd_init(a):
     for name, v in views().starter_views(probe).items():
         write_json(os.path.join(root, "views", name + ".json"), v)
     for fn, body in (("CRM.md", PLAYBOOK.format(name=s.get("name", "this business"))), ("AGENTS.md", AGENTS.format(version=VERSION)),
-                     (".gitattributes", "log/*.jsonl merge=union text eol=lf\n"), (".gitignore", ".lock\n*.tmp\nout/\n__pycache__/\n.cloud.json\n")):
+                     (".gitattributes", "log/*.jsonl merge=union text eol=lf\n"), (".gitignore", ".lock\n*.tmp\nout/\n__pycache__/\n.cloud.json\n.db.json\n")):
         p = os.path.join(root, fn)
         if not os.path.exists(p):
             with open(p, "w", encoding="utf-8") as f:
@@ -2197,6 +2197,17 @@ def brief_data(c, owner=None):
     return d
 
 
+ROOMY, FULL = 100000, 400000  # log entries: when a database is worth suggesting, and when a big import should wait for one
+
+
+def growing(c):
+    """One line when this CRM is getting too big for files, unless a database is in use or they said no ("systems": {"database": ...})."""
+    n = sum(len(t["events"]) for t in c.txs.values())
+    if n < ROOMY or "database" in (c.schema.get("systems") or {}) or os.path.isfile(os.path.join(c.root, ".db.json")):
+        return None
+    return "GROWING: %s entries. %s Suggest a database such as Supabase: see the grow skill." % ("{:,}".format(n), "Too many to work well from files." if n >= FULL else "Commands are slowing down.")
+
+
 def cmd_brief(a, c):
     own = c.coerce_one({"type": "person"}, a.owner) if a.owner else None
     d = brief_data(c, own)
@@ -2222,6 +2233,9 @@ def cmd_brief(a, c):
         print("nothing needs attention")
     if c.bad:
         print("\nwarning: %d log line(s) can't be read; run check" % len(c.bad))
+    g = growing(c)
+    if g:
+        print("\n" + g)
 
 
 def cmd_pipeline(a, c):
@@ -2624,26 +2638,9 @@ def cmd_calls(a, c):
         print("no calls prepared")
 
 
-def cmd_purge(a, c):
-    """Erase a record for good, history included. For deletion requests."""
-    i = a.ref if a.ref in c.recs else c.one(a.ref)
-    ids = {i} | {b for b in c.redirect if c._final(b) == i}
-    solo = {x["id"] for x in list(c.acts.values()) + list(c.tasks.values()) if x["on"] and set(x["on"]) <= ids}
-    r = c.recs[i]
-    terms = [str(v).lower() for v in [c.title(i)] + [x for f, v in r["f"].items() for x in as_list(v)
-             if c.objects[r["o"]]["fields"].get(f, {}).get("type") in ("email", "phone")] if len(str(v)) > 4]
-    names = "%s '%s'" % (r["o"], c.title(i))
-    gone = ids | solo
-    rest = [x["id"] for x in list(c.acts.values()) + list(c.tasks.values()) if x["id"] not in gone
-            and any(t in (x.get("text") or x.get("title") or "").lower() for t in terms)]
-    print("purge %s: every version of the record, and %d activities and tasks only about it" % (names, len(solo)))
-    if rest:
-        print("still mention it by name, look at these yourself: " + ", ".join(rest[:20]))
-    if not a.confirm:
-        raise Blocked("nothing erased. This can't be undone; add --confirm once the owner agrees.")
-    if os.path.isfile(os.path.join(c.root, "calls.json")):
-        write_json(os.path.join(c.root, "calls.json"), [x for x in load_calls(c) if not set(x["with"]) & ids and not any(t in json.dumps(x, ensure_ascii=False).lower() for t in terms)])
-    d = os.path.join(c.root, "log")
+def scrub(root, gone):
+    """Take erased records out of every log file, not just out of sight."""
+    d = os.path.join(root, "log")
     for fn in os.listdir(d):
         if not fn.endswith(".jsonl"):
             continue
@@ -2669,6 +2666,28 @@ def cmd_purge(a, c):
         with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.writelines(out)
         os.replace(p + ".tmp", p)
+
+
+def cmd_purge(a, c):
+    """Erase a record for good, history included. For deletion requests."""
+    i = a.ref if a.ref in c.recs else c.one(a.ref)
+    ids = {i} | {b for b in c.redirect if c._final(b) == i}
+    solo = {x["id"] for x in list(c.acts.values()) + list(c.tasks.values()) if x["on"] and set(x["on"]) <= ids}
+    r = c.recs[i]
+    terms = [str(v).lower() for v in [c.title(i)] + [x for f, v in r["f"].items() for x in as_list(v)
+             if c.objects[r["o"]]["fields"].get(f, {}).get("type") in ("email", "phone")] if len(str(v)) > 4]
+    names = "%s '%s'" % (r["o"], c.title(i))
+    gone = ids | solo
+    rest = [x["id"] for x in list(c.acts.values()) + list(c.tasks.values()) if x["id"] not in gone
+            and any(t in (x.get("text") or x.get("title") or "").lower() for t in terms)]
+    print("purge %s: every version of the record, and %d activities and tasks only about it" % (names, len(solo)))
+    if rest:
+        print("still mention it by name, look at these yourself: " + ", ".join(rest[:20]))
+    if not a.confirm:
+        raise Blocked("nothing erased. This can't be undone; add --confirm once the owner agrees.")
+    if os.path.isfile(os.path.join(c.root, "calls.json")):
+        write_json(os.path.join(c.root, "calls.json"), [x for x in load_calls(c) if not set(x["with"]) & ids and not any(t in json.dumps(x, ensure_ascii=False).lower() for t in terms)])
+    scrub(c.root, gone)
     c.emit("purge", ids=sorted(gone))
     c.commit()
     print("erased from this folder. Old backups, synced copies and git history may still hold it.")
@@ -2718,6 +2737,8 @@ def main(argv=None):
     cmd("scan", "find the people you deal with in saved mail searches and calendar events", A("files", nargs="+"), A("--me", action="append", required=True, help="your own address; repeat for each"),
         A("--limit", type=int, default=60), J)
     cmd("cloud", "keep a live page in step: in <files>, out, sent, status", A("action", choices=["in", "out", "sent", "status"]), A("files", nargs="*"), A("--slug"), A("--out"))
+    cmd("db", "keep a Postgres database in step (Supabase, Neon): run does it all with psql; ask, in, out, sent for a connector; filed <lead ids>",
+        A("action", choices=["run", "ask", "in", "out", "sent", "filed", "status"]), A("files", nargs="*"), A("--out"))
     cmd("synced", "note a pull from another system, or list them", A("system", nargs="?"), A("--cursor"), A("--note"))
     cmd("recent", "latest changes, with ids to undo", A("--limit", type=int, default=10))
     cmd("history", "every change to one record", A("ref"))
@@ -2747,6 +2768,12 @@ def main(argv=None):
             os.makedirs(root, exist_ok=True)
             with folder_lock(root):
                 part("cloud").cmd_cloud(a, lambda: Crm(root, a.who), sys.modules[__name__], root)
+            return 0
+        if a.cmd == "db":
+            root = os.path.abspath(os.path.expanduser(a.dir)) if a.dir and a.action in ("in", "ask", "run") else find_root(a.dir)
+            os.makedirs(root, exist_ok=True)
+            with folder_lock(root):
+                part("db").cmd_db(a, lambda: Crm(root, a.who), sys.modules[__name__], root)
             return 0
         root = find_root(a.dir)
         if a.cmd == "upgrade":

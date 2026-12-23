@@ -323,6 +323,9 @@ def cmd_import(a, c, m):
         return
     with open(a.map, encoding="utf-8-sig") as f:
         mp = check_map(m, c, o, json.load(f), heads)
+    size = sum(len(t["events"]) for t in c.txs.values()) + len(rows)
+    if size > m.FULL and not a.force and not a.dry_run and not os.path.isfile(os.path.join(c.root, ".db.json")):
+        raise m.Blocked("that would make {:,} entries, too many to work well from files. Set up a database first (the grow skill; Supabase is the easy one), bring in less, or add --force.".format(size))
     n, bad, src, unread, noname = Counter(), [], "import:" + os.path.basename(a.file), Counter(), 0
     t_f = c.objects[o]["title"] if o not in HISTORY else None
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None

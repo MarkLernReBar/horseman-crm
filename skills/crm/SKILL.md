@@ -118,3 +118,4 @@ good, for deletion requests. It can't be undone, so run it without `--confirm` f
 
 If a request doesn't fit the schema ("track which trucks they run"), don't squeeze it into a notes
 field. Offer to add the field, and use horseman-crm:build. "Whenever X, do Y" is horseman-crm:extend.
+Something it can't do at all, such as a web form, a sequence or permissions, or a line starting GROWING: horseman-crm:grow. If `systems` names a `database`, sync it as that skill says.
