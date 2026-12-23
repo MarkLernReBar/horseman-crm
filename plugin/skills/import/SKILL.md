@@ -2,7 +2,7 @@
 name: import
 description: >
   Moves data into a Horseman CRM from a spreadsheet, CSV or an export of HubSpot, Salesforce,
-  Pipedrive, Attio, Airtable or Notion, and gets data back out. Use when the user says "import
+  Pipedrive, Zoho, Attio, Airtable or Notion, and gets data back out. Use when the user says "import
   my contacts", "move off HubSpot", "migrate from Salesforce", "here's my export", "load this CSV",
   "export my CRM" or "give me this as a spreadsheet".
 ---
@@ -22,6 +22,8 @@ is more complete.
 1. **Look.** `crm.py import <object> <file.csv>` with no map changes nothing, and works before there is a CRM. It shows each column,
    how full it is, its values, and a draft map. It reads CSV, Excel (`--sheet` picks the sheet) and a JSON list, such as
    what a connector returned. A `?` in the draft is a value you must place before it will run.
+   It says when a file looks like a Pipedrive, Zoho CRM, Salesforce or HubSpot export, and drafts the map in that product's own terms:
+   old ids and links, closed deals, currencies. Start from that draft and change what is wrong; don't write one from nothing.
 2. **Decide what not to bring.** Old CRMs are mostly dead weight. Say what you see ("2,100 of 3,400
    contacts have no activity since 2024") and recommend a cut. It is the user's choice.
 3. **Map.** Write a JSON file, column to field:
@@ -43,6 +45,10 @@ is more complete.
    - `@at` is when the record really began, so ages are right.
    - `@last` is when they were last in touch, such as HubSpot's "Last Activity Date". Without it everyone who isn't in the notes looks quiet.
    - `@note` keeps a column as a note on the record. Use it for Notes and Comments, and for facts with no field that they want kept.
+   - `@skip` leaves a row out: `"Status": {"field": "@skip", "values": {"Unqualified": "yes"}}`. With no `values`, any cell with something in it does.
+     Use it for the dead weight from step 2.
+   - A currency column goes right after its amount, as `{"field": "amount", "join": " "}`. A deal in another currency is then refused, not read as this one.
+   - An owner who isn't in `people` shows as `?`. Map them to someone, to `""` for nobody, or add them to `people` first.
    - One column can feed several fields: `"Customer": ["customer", {"field": "name", "join": " - "}]` after `"Job": "name"` gives "Rewire - Mrs Patel". Do this when job names alone would repeat.
    - `values` works for links too. When the first import merged "patel" into Mrs Patel, map it: `"Customer": {"field": "customer", "values": {"patel": "Mrs Patel"}}`. Don't create the link: that makes a duplicate.
    - Two columns mapped to one `many` field are both kept. `"split": ","` cuts a cell that uses commas.
@@ -74,6 +80,9 @@ Activities take `on`, `text`, `at` and `kind`; tasks take `title`, `on`, `due`, 
  "Associated Contact IDs": {"field": "on", "system": "hubspot", "object": "contact"},
  "Associated Deal IDs": {"field": "on", "system": "hubspot", "object": "deal"}}
 ```
+
+Some products keep what happened and what is still to do in one file: Pipedrive's activities, Salesforce's `Task.csv`. Import it twice,
+as `activities` and as `tasks`. The draft for each leaves the other half out with `@skip`.
 
 Several columns can point at `on`. Name the `object`, because a contact and a deal can have the same old id. Rows about records that
 weren't imported are counted and left out, web page code is turned into plain text, and running it twice adds nothing.

@@ -9,13 +9,17 @@ BIG = 600 * 1024 * 1024
 KEYS = {"field", "values", "join", "system", "object", "split"}
 HISTORY = {"activities": ("on", "text", "at", "kind"), "tasks": ("title", "on", "due", "done", "owner")}
 GUESS = {"email": "email|e-mail|email address|work email|e-mail 1 - value", "phone": "phone|phone number|mobile|mobile phone number|mobile phone|cell|phone 1 - value",
-         "domain": "domain|company domain name|website|website url|url", "name": "name|full name|company name|company|account name|deal name|opportunity name|organization name",
-         "title": "title|job title|role|position", "amount": "amount|value|deal value|deal amount", "stage": "stage|deal stage|status",
-         "close_date": "close date|expected close|expected close date|closed date", "company": "company|company name|associated company|account|account name|organization",
-         "owner": "owner|contact owner|deal owner|company owner|assigned to|activity assigned to", "text": "text|note|notes|note body|body|description|comments|activity notes|call notes|meeting notes",
-         "at": "date|activity date|created|create date|date created|timestamp|time", "on": "company|contact|name|record|associated contact|associated company", "kind": "kind|type|activity type",
-         "due": "due|due date", "done": "done|completed|complete|status"}
-BEGAN = ("date", "date added", "added", "added on", "create date", "created", "created at", "created date", "date created", "created time", "add time", "deal created")
+         "domain": "domain|company domain name|website|website url|url", "name": "name|full name|deal name|opportunity name|company name|company|account name|organization name",
+         "title": "title|job title|role|position|subject", "role": "job title|title|position", "size": "number of employees|employees|employee count|company size",
+         "amount": "amount|value|deal value|deal amount", "stage": "stage|deal stage|stage name|status",
+         "close_date": "close date|expected close|expected close date|closed date|closing date", "lost_reason": "lost reason|loss reason|reason for loss|closed lost reason", "company": "company|company name|associated company|account|account name|organization",
+         "owner": "owner|contact owner|deal owner|company owner|account owner|assigned to|activity assigned to", "text": "text|note|notes|note body|note content|content|body|description|comments|activity notes|call notes|meeting notes",
+         "at": "activity date time|start date time|date|activity date|created|create date|date created|timestamp|time|add time|created time", "on": "company|contact|name|record|associated contact|associated company", "kind": "kind|type|activity type",
+         "due": "due|due date|activity date", "done": "done|completed|complete|status"}
+BEGAN = ("date", "date added", "added", "added on", "create date", "created", "created at", "created date", "date created", "created time", "add time", "deal created", "person created", "organization created")
+SAME = [("company", "account", "organization"), ("contact", "person"), ("deal", "opportunity")]  # what other CRMs call them
+CLOSED = re.compile(r"^(done|completed?|closed|yes|true|1)$")
+OPEN = ("", "no", "false", "0", "open", "to do", "todo", "not done", "not started", "pending", "planned", "waiting", "waiting on someone else", "in progress", "deferred")
 OWN_ID = ("record id", "record id contact", "record id company", "record id deal", "id")
 
 
@@ -179,24 +183,62 @@ def read_table(path, sheet, Err):
 
 # ---------------------------------------------------------------- the map
 
+def origin(heads):
+    """Which CRM wrote this file, and what it calls the records in it. Told from the way it names its columns."""
+    pre = Counter(x[1] for x in (re.match(r"(Deal|Person|Organization|Activity|Note|Lead|Product) - ", h) for h in heads) if x)
+    if sum(pre.values()) * 2 > len(heads):
+        return "pipedrive", pre.most_common(1)[0][0].lower()
+    kind = lambda *marks: next((k for k, need in marks if any(n in heads for n in need)), None)
+    if "Record Id" in heads:
+        return "zoho", kind(("deal", ["Deal Name"]), ("contact", ["Last Name", "Contact Owner"]), ("company", ["Account Owner"]))
+    if "Id" in heads and any(h in heads for h in ("IsDeleted", "OwnerId", "AccountId", "WhoId", "StageName", "CreatedById")):
+        return "salesforce", kind(("deal", ["StageName"]), ("activity", ["WhoId", "WhatId"]), ("contact", ["LastName"]), ("company", ["NumberOfEmployees", "Industry"]))
+    if any(re.match(r"Record ID\b", h) for h in heads):
+        return "hubspot", None
+    return None, None
+
+
+def label(h, system, kind):
+    """What a column is called once the old CRM's way of writing it is taken off."""
+    m = re.match(r"(\w+) - (.+)", h) if system == "pipedrive" else None
+    if m:
+        h = m[2] if m[1].lower() == kind else m[1] + " " + m[2]
+    return key(re.sub(r"([a-z])([A-Z])", r"\1 \2", h) if system == "salesforce" else h)
+
+
+def same(ob):
+    return next((x for x in SAME if ob in x), (ob,))
+
 def draft(m, c, o, heads, rows):
     """A first map. "?" marks what a person or Claude must decide."""
     fs = c.objects[o]["fields"] if o not in HISTORY else {k: {"type": "text"} for k in HISTORY[o]}
-    out, used, by = {}, set(), {key(h): h for h in reversed(heads)}
+    system, kind = origin(heads)
+    moved = system in ("pipedrive", "zoho", "salesforce")
+    lab = {h: label(h, system, kind) for h in heads}
+    out, used, by = {}, set(), {lab[h]: h for h in reversed(heads)}
     t = c.objects[o]["title"] if o not in HISTORY else None
+    if moved:
+        old_ids(c, o, fs, t, system, lab, out, used)
+    linked = any(d["type"] == "link" and set(same(x)) & set(SAME[0]) for d in fs.values() for x in m.as_list(d.get("to")))
     if t and "first name" in by and "last name" in by:
         out[by["first name"]], out[by["last name"]] = t, {"field": t, "join": " "}
         used.add(t)
-    for names in (lambda f, d: [key(f)], lambda f, d: [key(x) for x in GUESS.get(f, "").split("|") if x]):
+    for names in (lambda f, d: [key(f)], lambda f, d: [x for x in GUESS.get(f, "").split("|") if x and not (f == t and linked and x.split()[0] in SAME[0])]):
         for f, d in fs.items():
             h = next((by[n] for n in names(f, d) if n in by and by[n] not in out), None)
+            if f == "on" and moved:  # old_ids has these, or ways will
+                continue
             if f == "on" and not t and not h:  # who it was with: a column of email addresses, or one that says so
-                h = next((x for x in heads if x not in out and (key(x) in ("who", "with", "person", "people", "contacts", "customer", "client", "attendees") or
+                h = next((x for x in heads if x not in out and (lab[x] in ("who", "with", "person", "people", "contacts", "customer", "client", "attendees") or
                           sum("@" in r[x] for _, r in rows) * 2 > len(rows))), None)
             if f in used or d["type"] == "formula" or not h:
                 continue
             used.add(f)
             out[h] = f
+            if d["type"] == "person" and c.people:
+                vs = sorted({r[h] for _, r in rows if r.get(h)})
+                if len(vs) <= 40 and any(not c._person(v) for v in vs):
+                    out[h] = {"field": f, "values": {v: c._person(v) or "?" for v in vs}}
             if d["type"] in ("choice", "stage"):
                 ops, vs = [m.opt_name(x) for x in d["options"]], sorted({r[h] for _, r in rows if r.get(h)})
                 ends = {x["kind"]: x["name"] for x in reversed(d["options"]) if isinstance(x, dict) and x.get("kind") in ("won", "lost")}
@@ -206,18 +248,25 @@ def draft(m, c, o, heads, rows):
     if t:
         money = [f for f, d in fs.items() if d["type"] == "money"]
         for h in heads:
-            k = key(h)
+            k = lab[h]
             if h not in out and t not in used and k in (o, o + " name", o.replace("_", " "), o.replace("_", " ") + " name"):
                 out[h] = t  # a "Customer" column, when importing customers, is their name
                 used.add(t)
             elif h not in out and len(money) == 1 and money[0] not in used and (re.search(r"[$\u20ac\u00a3]", h) or set(k.split()) & {"price", "quote", "amount", "value", "cost", "total", "budget", "fee"}):
                 out[h] = money[0]
                 used.add(money[0])
-            elif h not in out and k in ("last activity date", "last activity", "last contacted", "last contact", "last contact date"):
+            elif h not in out and k in ("last activity date", "last activity", "last activity time", "last contacted", "last contact", "last contact date"):
                 out[h] = "@last"
-            elif h not in out and k in ("notes", "note", "comments", "comment", "remarks", "details") and any(r.get(h) for _, r in rows):
+            elif h not in out and k in ("notes", "note", "comments", "comment", "remarks", "details") + (("description",) if moved else ()) and any(r.get(h) for _, r in rows):
                 out[h] = "@note"
-    for h in heads:  # "Associated Contact IDs", "AccountId": the linked record's id in the old system
+    if moved:
+        ways(m, c, o, fs, t, system, lab, by, out, used, rows)
+    cur = next((h for h in heads if h not in out and lab[h] in ("currency", "currency of value", "currency iso code", "deal currency", "currency code")), None)
+    if cur and t:  # beside the amount, so a deal in another currency is refused and not read as this one
+        paid = next((h for h, x in out.items() if isinstance(x, str) and fs.get(x, {}).get("type") == "money"), None)
+        if paid:
+            out = {k: v for h, x in out.items() for k, v in ([(h, x), (cur, {"field": x, "join": " "})] if h == paid else [(h, x)])}
+    for h in heads if not moved else []:  # "Associated Contact IDs", "AccountId": the linked record's id in the old system
         k = key(re.sub(r"([a-z])([A-Z])", r"\1 \2", h))
         if h not in out and re.search(r"\bids?$", k) and k not in OWN_ID:
             for ob in c.objects:
@@ -228,15 +277,97 @@ def draft(m, c, o, heads, rows):
                         out[h] = dict({"field": f, "system": "hubspot" if k.startswith("associated") else "old"}, **({"object": ob} if not t else {}))
                     break
     for h in heads:
-        k = key(h)
+        k = lab[h]
+        mine = "@id:" + (system or "old")
         if not t and k in OWN_ID and h not in out:
-            out[h] = "@id:hubspot" if k.startswith("record") else "@id:old"
+            out[h] = mine
         if h not in out and t:
             if k in BEGAN and "@at" not in out.values():
                 out[h] = "@at"
             elif k in OWN_ID and not any(str(x).startswith("@id:") for x in out.values()):
-                out[h] = "@id:hubspot" if k.startswith("record") else "@id:old"
+                out[h] = mine
     return out
+
+
+def old_ids(c, o, fs, t, system, lab, out, used):
+    """Columns that hold the old id of another record. They come before names, because two people can share a name."""
+    for h, k in lab.items():
+        if not re.search(r"\bids?$", k) or k in OWN_ID or "owner" in k:
+            continue
+        ob = next((x for x in c.objects if any(re.search(r"\b%s\b" % re.escape(w), k) for w in same(x))), None)
+        if not t:
+            if ob:
+                out[h] = {"field": "on", "system": system, "object": ob}
+            elif k in ("who id", "what id", "parent id"):  # a person or a deal or a company: its id alone says which
+                out[h] = {"field": "on", "system": system}
+        elif ob and ob != o:
+            f = next((f for f, d in fs.items() if d["type"] == "link" and ob in ([d["to"]] if isinstance(d["to"], str) else d["to"]) and f not in used), None)
+            if f:
+                used.add(f)
+                out[h] = {"field": f, "system": system}
+
+
+def ways(m, c, o, fs, t, system, lab, by, out, used, rows):
+    """What Pipedrive, Zoho and Salesforce each do in their own way."""
+    says = lambda h: sorted({r[h] for _, r in rows if r.get(h)})
+    gone = by.get("is deleted")
+    if gone:
+        out[gone] = {"field": "@skip", "values": {"1": "yes", "true": "yes"}}
+    if not t:
+        if not any(isinstance(x, dict) and x["field"] == "on" for x in out.values()):  # no ids in this file: names
+            for ob in c.objects:
+                for h in [by[w] for w in same(ob) + (("contact person",) if "contact" in same(ob) else ()) if w in by]:
+                    out[h] = {"field": "on", "object": ob}
+        done = by.get("done") or by.get("status")
+        if done and system != "zoho":  # one file holds both what happened and what is still to do
+            shut = lambda v: bool(CLOSED.match(key(v)))
+            skip = {v: "yes" for v in says(done) if shut(v) == (o == "tasks")}
+            out[done] = [x for x in ("done" if o == "tasks" else None, {"field": "@skip", "values": skip} if skip else None) if x] or ""
+        if o == "activities":
+            a, b = by.get("subject"), next((by[x] for x in ("note", "description") if x in by), None)
+            if a and b:
+                out.pop(b, None)
+                out[a], out[b] = "text", {"field": "text", "join": ": "}
+            if system == "pipedrive" and "due date" in by:
+                for h in [h for h, x in out.items() if x == "at"]:
+                    del out[h]
+                out[by["due date"]] = "at"
+        return
+    for f, d in fs.items():
+        if d["type"] == "link" and f not in used:  # no ids in this file, so go by what names it best
+            to = {w for x in m.as_list(d["to"]) if x != o for w in same(x)}
+            names = [w + e for w in same("contact") + same("company") if w in to for e in (" email", " person", " name", "")]
+            h = next((by[n] for n in names if n in by and by[n] not in out and says(by[n])), None)
+            if h:
+                used.add(f)
+                out[h] = f
+        elif d["type"] in ("email", "phone"):
+            like = r"((secondary|other) )?email( (work|home|other))?" if d["type"] == "email" else r"((home|other|work) )?(phone|mobile)( phone)?( (work|home|mobile|other))?"
+            if f in used or f in GUESS:
+                for h, k in lab.items():
+                    if h not in out and re.fullmatch(like, k) and says(h):
+                        used.add(f)
+                        out[h] = f
+    if t not in used and "title" in by and system == "pipedrive":
+        out[by["title"]] = t
+        used.add(t)
+    sf, st = c.stage_of.get(o), by.get("status")
+    if system == "pipedrive" and sf and st:
+        # a deal that was won or lost keeps its last open stage beside that, so Status speaks first
+        ends = {x["kind"]: x["name"] for x in reversed(fs[sf]["options"]) if isinstance(x, dict) and x.get("kind") in ("won", "lost")}
+        stage, rest = by.get("stage"), {h: x for h, x in out.items() if h != st}
+        to = {v: ends.get(key(v), "") for v in says(st)}
+        if stage and isinstance(rest.get(stage), dict):
+            still = {r[stage] for _, r in rows if not to.get(r.get(st))}
+            rest[stage]["values"] = {v: x if v in still else "" for v, x in rest[stage]["values"].items()}
+        out.clear()
+        out.update({st: {"field": sf, "values": to}}, **rest)
+    cd = next((f for f in ("close_date", "closed", "closed_on") if fs.get(f, {}).get("type") == "date"), None)
+    if system == "pipedrive" and cd:  # the day it really closed, before the day it was expected to
+        ex = [h for h, x in out.items() if x == cd]
+        for h in ex:
+            del out[h]
+        out.update({h: cd for h in [by[k] for k in ("won time", "lost time") if k in by and says(by[k])] + ex})
 
 
 def glance(m, heads, rows, sheets, guess, first):
@@ -248,7 +379,7 @@ def glance(m, heads, rows, sheets, guess, first):
         vs = [r[h] for _, r in rows if r[h]]
         dv = list(dict.fromkeys(vs))
         to = guess.get(h, "")
-        T.append([h, "%d%%" % round(100 * len(vs) / max(1, len(rows))), len(dv), " | ".join(x[:60] for x in (dv[:8] if len(dv) <= 12 else dv[:3])).replace("\n", " "), to["field"] if isinstance(to, dict) else to])
+        T.append([h, "%d%%" % round(100 * len(vs) / max(1, len(rows))), len(dv), " | ".join(x[:60] for x in (dv[:8] if len(dv) <= 12 else dv[:3])).replace("\n", " "), ", ".join(x["field"] if isinstance(x, dict) else x for x in m.as_list(to))])
     print(m.table(["column", "filled", "distinct", "values", "guess"], T, 90))
 
 
@@ -273,8 +404,8 @@ def check_map(m, c, o, mp, heads):
         elif not isinstance(f, str) or not f or set(t) - KEYS or not isinstance(t.get("values") or {}, dict) or any(not isinstance(t.get(k, "x"), str) for k in ("join", "system", "object", "split")):
             errs.append("'%s': write a field name, or {\"field\": ..., with any of %s}" % (h, ", ".join(sorted(KEYS - {"field"}))))
         elif f.startswith("@"):
-            if o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note", "@last") and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
-                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record), @last (when they were last in touch) and @id:hubspot (its id there)" % (h, f))
+            if f != "@skip" and (o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note", "@last")) and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
+                errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record), @last (when they were last in touch), @skip (leave the row out) and @id:hubspot (its id there)" % (h, f))
         elif o in HISTORY:
             if f not in HISTORY[o]:
                 errs.append("'%s': %s take %s" % (h, o, ", ".join(HISTORY[o])))
@@ -333,7 +464,15 @@ def cmd_import(a, c, m):
         raise Err("no table in that file%s" % ("; it has these sheets: " + ", ".join(sheets) if len(sheets) > 1 else ""))
     if not a.map:
         g = draft(m, c, o, heads, rows)
-        glance(m, heads, rows, sheets, g, "%d rows. Nothing imported: this is a look at the file. Write a map and run again with --map." % len(rows))
+        system, kind = origin(heads)
+        said = "" if not system else " It looks like %s export%s." % ({"hubspot": "a HubSpot", "zoho": "a Zoho CRM", "salesforce": "a Salesforce", "pipedrive": "a Pipedrive"}[system],
+                                                                   "" if not kind else " of " + {"company": "companies", "person": "people", "activity": "activities"}.get(kind, kind + "s"))
+        glance(m, heads, rows, sheets, g, "%d rows.%s Nothing imported: this is a look at the file. Write a map and run again with --map." % (len(rows), said))
+        past = kind in ("activity", "note")
+        if kind and (past != (o in HISTORY) or not past and same(o) in SAME and same(o) != same(kind)):
+            print("\nThese are not %s records, by the look of it. Check that this is the right file for '%s'." % (o, o))
+        if o in HISTORY and any(isinstance(x, list) for x in g.values()):
+            print("\nThis file holds what happened and what is still to do. Import it twice: as activities for the first, as tasks for the second. @skip keeps them apart.")
         print("\ndraft map:\n" + json.dumps(g, ensure_ascii=False, indent=1))
         return
     with open(a.map, encoding="utf-8-sig") as f:
@@ -353,8 +492,13 @@ def cmd_import(a, c, m):
                 seen |= {(x["text"], x["kind"], i, w) for i in x["on"] for w in (x["at"][:16], None)}
     for line, r in rows:
         vals, at, ext, lost, says, last = {}, None, [], [], [], None
+        if any(t["field"] == "@skip" and r[h] and (t["values"].get(r[h].lower()) if t.get("values") is not None else True) for h, t in mp):
+            n["skipped"] += 1
+            continue
         for h, t in mp:
             f = t["field"]
+            if f == "@skip" or t.get("d", {}).get("type") == "money" and "join" in t and f not in vals:  # a currency with no amount
+                continue
             vs = values(t, r[h]) if r[h] else []
             if not vs:
                 continue
@@ -421,6 +565,8 @@ def cmd_import(a, c, m):
     made = [x for x in c.notes if x.startswith("created ")]
     miss = [x for x in c.notes if " is missing " in x]
     print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
+    if n["skipped"]:
+        print("%d left out by @skip" % n["skipped"])
     if n["notes"]:
         print("%d notes kept with them" % n["notes"])
     if made:
@@ -460,9 +606,9 @@ def _history(c, m, o, vals, ext, src, seen):
         if ext and src in seen:
             return "exists"
         seen.add(src)
-        done = str(vals.get("done") or "").lower()
+        done = key(vals.get("done") or "")
         i, _ = c.run([{"do": "task", "title": plain(vals.get("title") or ""), "due": vals.get("due"), "on": on, "owner": vals.get("owner"), "source": src, "_past": True}], quiet=True)[0]
-        if done and done not in ("no", "false", "0", "open", "not started", "waiting", "in progress", "deferred"):
+        if done not in OPEN:
             c.run([{"do": "done", "ref": i, "source": src, "_past": True}], quiet=True)
         return "added"
     if not on:
