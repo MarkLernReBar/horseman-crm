@@ -1,6 +1,6 @@
 """What a stress test of 0.11.2 broke: values saved and then unreadable, erasing that left something behind, designs that
 hid data without a word, copies that were joined. Where the page has the same logic it is asked too."""
-import glob, json, os, re, shutil, stat, subprocess, sys, unittest
+import glob, json, os, re, shutil, subprocess, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from datetime import date, timedelta
 from unittest import mock
@@ -177,6 +177,7 @@ class Erased(Mine):
         with open(real, "wb") as f:
             f.write(b"\xef\xbb\xbf" + ("\n".join(was) + "\n").encode("utf-8") + b"caf\xe9\n5\n" + ('{"cut": "%s' % i).encode() + b"\n")
         os.chmod(real, 0o600)
+        mode = os.stat(real).st_mode  # Windows knows only read-only or not
         os.remove(p)
         try:
             os.symlink(real, p)
@@ -189,7 +190,7 @@ class Erased(Mine):
         self.assertNotIn(b"SECRET", b)
         self.assertNotIn(b"Pike", b)
         self.assertIn(b"caf\xe9\n5\n", b)
-        self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o600)
+        self.assertEqual(os.stat(real).st_mode, mode)
         self.assertEqual(len(re.findall(i.encode(), b)), 1)  # in the note that it was erased
 
     def test_a_record_whose_add_was_undone(self):
@@ -330,6 +331,7 @@ class Design(Mine):
     def test_files_stay_private_and_links_stay_links(self):
         p, real = self.d + "/crm.json", self.tmp + "/real.json"
         os.chmod(p, 0o600)
+        mode = os.stat(p).st_mode
         os.rename(p, real)
         try:
             os.symlink(real, p)
@@ -337,7 +339,7 @@ class Design(Mine):
             self.skipTest("no links here")
         self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(z={"type": "text"}))
         self.assertTrue(os.path.islink(p))
-        self.assertEqual(stat.S_IMODE(os.stat(real).st_mode), 0o600)
+        self.assertEqual(os.stat(real).st_mode, mode)
         self.assertIn("z", load(real)["objects"]["company"]["fields"])
 
     def test_nested_beyond_reading(self):

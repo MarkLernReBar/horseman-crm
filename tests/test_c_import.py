@@ -28,7 +28,9 @@ class Checked(Base):
         self.assertEqual(self.rows("SELECT sum(amount) n FROM deal"), [{"n": 22.125}])
 
     def test_addresses_in_a_note_stay(self):
-        self.imp("company", 'Name,Notes\nA,"From: Al <a.smith@x.com>\nSee <https://x.com/7>"\nB,<p>Hi <b>Jo</b><br>bye</p>\n', {"Name": "name", "Notes": "@note"})
+        with open(os.path.join(self.tmp, "x.csv"), "wb") as f:  # the same line ends on every system
+            f.write(b'Name,Notes\nA,"From: Al <a.smith@x.com>\nSee <https://x.com/7>"\nB,<p>Hi <b>Jo</b><br>bye</p>\n')
+        self.imp("company", None, {"Name": "name", "Notes": "@note"})
         self.assertEqual(sorted(r["text"] for r in self.rows("SELECT text FROM activities")), ["From: Al <a.smith@x.com>\nSee <https://x.com/7>", "Hi Jo\nbye"])
 
     def test_an_opt_out_always_comes_in(self):
