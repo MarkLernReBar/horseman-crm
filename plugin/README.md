@@ -2,7 +2,7 @@
 
 **The headless CRM.**
 
-There is no app to log in to, no seats and no bill. You talk to Claude. Horseman builds a CRM around your business, keeps it current, and draws whatever you need to see.
+It lives in Claude. There is no CRM app to log in to and no CRM bill: the plugin is free, and you use the Claude plan you have. You talk to Claude. Horseman builds a CRM around your business, keeps it current, and draws whatever you need to see.
 
 > "Build me a CRM. Here's our website and the spreadsheet we've been using."
 >
@@ -20,18 +20,21 @@ Or connect your email and say **"set me up"**. A few minutes later your own busi
 
 ## What it does
 
-- **Fills itself from your inbox.** It reads a year of sent mail and your calendar, works out who you do business with and where things stand, leaves your private life out, and shows you before keeping anything.
-- **Lives on your phone.** Put it on a live private page with one request. Say what happened, check what it understood, save. Drag a deal. Share it, and your team works in the same one. No server to set up.
+- **Fills itself from your inbox.** It goes through who you wrote to in the last year and your calendar, reads the threads that look like live business, works out who you do business with and where things stand, leaves your private life out, and shows you before keeping anything.
+- **Lives on your phone.** Put it on a live private page with one request. Say what happened, check what it understood, save. Drag a deal. On a Claude Team or Enterprise plan, share it and your team works in the same one. No server to set up.
 - **Learns from your calls.** Connect Zoom, Granola, Gong or Fireflies. After a call it writes the notes, adds what you promised as tasks, and moves the deal when the other side plainly agreed. It shows you the words behind each change, and any of it can be undone.
-- **Prepares you for the next one.** It reads your calendar and has each call ready before you sit down: what to aim for, where you left off, what you still owe them, what to ask.
-- **Builds itself.** Give it a website, a spreadsheet or a sentence. It designs the objects, fields and stages for your business, not a generic one: *trucks* and *bays* for a repair shop, *units managed* for a property manager.
-- **Updates itself.** It logs your email, meetings and call notes through the connectors you already use. Put it on a schedule and it does that daily, asking only about what needs a decision.
-- **Improves itself.** It notices the field nobody fills, the stage that never happens, and the fact you keep writing in notes that deserves a field of its own, then suggests the change with the evidence.
-- **Draws anything.** Boards, dashboards, charts, customer pages. Save the ones you like. Ask for a deck, a quote or a calculator and it makes that from your data.
-- **Connects if you want.** HubSpot, Stripe, a support desk, a spreadsheet: anything Claude can reach. You decide which system owns which fact. Nothing has to be connected.
-- **Does what you tell it, every time.** Rules run in code, not from an AI's memory. For work that needs judgment, write down how you do it and Claude follows that.
+- **Prepares you for the next one.** On a schedule, or when you ask, it reads your calendar and gets each call ready: what to aim for, where you left off, what you still owe them, what to ask.
+- **Fits your business.** Give it a website, a spreadsheet or a sentence. It designs the objects, fields and stages for your business, not a generic one: *trucks* and *bays* for a repair shop, *units managed* for a property manager.
+- **Keeps itself up to date.** It logs your email, meetings and call notes through the connectors you already use. Put it on a schedule and it does that daily, asking only about what needs a decision.
+- **Suggests improvements.** It notices the field nobody fills, the stage that never happens, and the fact you keep writing in notes that deserves a field of its own, then suggests the change with the evidence.
+- **Draws anything.** Boards, dashboards, charts, customer pages. A team page, your own week, and quotes and receipts ready to print come built in. Save the ones you like. Ask for a deck or a calculator and it makes that from your data.
+- **Forecasts honestly.** What should close each month against your target, weighted by how often you really win once ten deals have closed. It says which dates have passed, which keep moving, and which are missing.
+- **Connects if you want.** HubSpot, Stripe, a support desk, a spreadsheet: anything Claude can reach. You decide which system owns which fact, and it tells you what differs instead of guessing. Nothing has to be connected.
+- **Follows your rules.** They run in code, not from an AI's memory. For work that needs judgment, write down how you do it and Claude follows that.
 
 ## Install
+
+On claude.ai or in the Claude desktop app: **Customize > Plugins > Add > Add marketplace**, choose **Add from a repository**, give it `MarkLernReBar/horseman-crm`, and add Horseman CRM.
 
 In Claude Code:
 
@@ -40,7 +43,7 @@ In Claude Code:
 /plugin install horseman-crm@horseman-crm
 ```
 
-It needs Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
+The scripts need Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
 
 ## The skills
 
@@ -53,7 +56,7 @@ It needs Python 3.8 or later, and nothing else. Then say **"build me a CRM"**.
 | `capture` | Logging recorded calls, email and calendar |
 | `connect` | Tying in other systems and keeping them in step |
 | `import` | Moving in from HubSpot, Salesforce, Pipedrive, Zoho or a messy Excel sheet, with the notes, calls and tasks, and out again |
-| `view` | Boards, dashboards, pages and anything else to look at |
+| `view` | Boards, dashboards, the team page, quotes, receipts and anything else to look at |
 | `grow` | A real database when it gets big, and the right tool for forms, sequences, routing, permissions and signatures |
 | `extend` | Rules, calculated fields, scores, playbooks, and reviewing its own design |
 | `brief` | What to do today, pipeline review, call prep, clean-up |
@@ -76,20 +79,20 @@ crm/
 
 The log is the source of truth. Each command replays it into a temporary in-memory database, answers, and throws the database away. That gives you:
 
-- **History and undo.** Who changed what, when, and where the fact came from. Any change can be reversed, with everything its rules did.
+- **History and undo.** Who changed what, when, and where the fact came from if that was given. Any change can be reversed, with everything its rules did, except `purge`.
 - **Teams without a server.** Each person writes only their own log file, so a shared private git repository or synced folder merges cleanly. (With git, use `git add -A`: a person's first change is a new file.)
 - **No lock-in.** It works without this plugin and with other agents, and exports to CSV, JSON or SQLite.
 
-The script does what a language model shouldn't be trusted to do from memory: stop duplicates, enforce your stage rules, protect facts another system owns, and add up money.
+The script does what a language model shouldn't be trusted to do from memory: refuse a second record with the same email, domain or name, list the pairs that may be one person, enforce your stage rules, keep people who asked not to be contacted out of call prep and `--sendable` lists, protect facts another system owns, and add up money.
 
 ## What it doesn't do
 
 - **Nothing happens by itself between runs.** No web forms, email sequences or instant lead routing of its own. When you need one, `grow` suggests a connector that does it, such as Tally, Reply.io or Zapier, and ties it in. Most need their own account.
 - **Saved views are snapshots.** They show when they were made. The live page is always current, except for calculated fields and rules that wait for a date or a silence, which catch up when Claude next opens the CRM.
-- **No per-person permissions in a folder or on a page.** Anyone who has it can read all of it. With a Supabase database, people can be limited to reading their own records.
-- **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands and the dashboard took two to three seconds. From about 100,000 entries it suggests a Postgres database such as Supabase and keeps it in step: questions there took milliseconds in the same test. Changes still take a few seconds.
-- **It needs somewhere that lasts.** A live page, a database such as Supabase, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page needs a Claude plan and app that can publish artifacts with a database, and holds about 100 MB.
-- **It can be wrong.** Claude reads your mail and notes and makes judgments. That is why every fact has a source and every change has an undo.
+- **No per-person permissions in a folder or on a page.** Anyone who has it can read all of it. With a Supabase database, people can be limited to their own records, to read and not to change.
+- **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands and the dashboard took one to two seconds. From about 100,000 entries it suggests a Postgres database such as Supabase and keeps it in step: questions there took milliseconds in the same test. Changes still take a few seconds.
+- **It needs somewhere that lasts.** A live page, a database such as Supabase, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page and scheduled runs need a paid Claude plan (Pro or higher). The page holds up to 100 MB or 25,000 saved records, whichever comes first. The role that lets a teammate work in it comes with Claude Team and Enterprise.
+- **It can be wrong.** Claude reads your mail and notes and makes judgments. That is why it notes where facts came from, and why changes can be undone.
 
 If you depend on something in this list, keep your hosted CRM. Horseman can sit beside it.
 

@@ -33,7 +33,7 @@ first choice. The ones that change the design:
    a personal network needs no pipeline.
 2. **What happened with the last one you won, step by step?** Real steps, not the ones on a slide.
 3. **What do you look at to decide if one is worth your time?** These become the fields that matter.
-4. **Who else will use it?** Just them, or a team.
+4. **Who else will use it, and is there anything one of them must not see?** A folder and a page show everyone everything; if the answer is yes, plan for a database (horseman-crm:grow) or leave that fact out.
 
 If they say "just make one", pick from what you know, build it, and say what you assumed.
 
@@ -69,6 +69,7 @@ Rules that keep it good:
 - **`on_enter`** creates a follow-up on its own. Use it where they always forget.
 - **`choice`** for anything they will count or filter. Free text for their words.
 - Set `currency`, `timezone`, `phone_prefix` ("+1") and `date_order` ("mdy" or "dmy").
+- Keep `do_not_contact` on people: lists for sending, call prep and the brief respect it by that name.
 - With a team, list `people` with short ids, and give the moving object an `owner` of type `person`.
 - Don't add fields for health, beliefs, ID or card numbers. In hiring, keep to job-related facts.
 
@@ -88,15 +89,15 @@ and show them the finished thing.
 A cloud session's own workspace is temporary: a CRM left there is gone when the session is. Build there only on the way to one of these, and put it there
 before you finish the reply that says it is done. A zip is a last resort, when none of them is possible: say plainly that it is only a backup, and which connection would give it a real home. Never put a CRM in a public repository.
 
-If commands on their computer run in a different place from this plugin, copy `scripts/crm.py`, `scripts/crm_views.py` and the
-schema file into the target folder first and run `init` from there.
+If commands on their computer run in a different place from this plugin, copy the whole `scripts` folder and
+your schema file to a temporary folder there and run `init` from it. It needs every file in `scripts`.
 
 ```bash
 crm.py init --dir <folder>/crm --schema <your schema.json> --name "Their business"
 ```
 
 `init` checks the schema and says exactly what is wrong. It writes the schema, a playbook, the log
-folder, two starter views, notes for other AI agents, and its own copy of the script, so the CRM still works without this plugin.
+folder, two starter views (more are built in), notes for other AI agents, and its own copy of the script, so the CRM still works without this plugin.
 
 Then fill in `CRM.md`, editing the file directly: what they sell and to whom, what a good record looks like, their house rules,
 in their words. Under a page. Delete headings you have nothing true to say under.

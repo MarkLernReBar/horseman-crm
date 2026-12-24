@@ -24,15 +24,15 @@ that writes.
 2. Run the script. In these skills `crm.py` means:
    `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py" <command> --dir <CRM folder>`
    If the folder is on the user's computer and commands there run in a different place from this
-   plugin, use the copy inside the CRM folder: `python3 crm.py <command>`, run from that folder.
+   plugin, use the copy inside the CRM folder: `python3 crm.py <command>`, run from that folder. After a plugin update that copy is still the old one: copy the plugin's `scripts` folder to a temporary folder there and run its `crm.py upgrade --dir <CRM folder>`.
    Never copy the folder elsewhere, change the copy and copy it back: that loses other people's work.
 3. Once per conversation, read `CRM.md` and run `schema show`. The objects, fields and stage names
    are this business's own. Never assume `contact`, `company` or `deal` exist. It also lists
    the rules, connected systems, views and plays. Before a job that a play covers, read `plays/<name>.md` and follow it.
 4. If the folder is a git repository with a remote, `git pull` before the first command. After writing:
    `git add -A` (a person's first change is a new file, which `commit -a` skips), commit, pull, push.
-   The logs merge by themselves. If `crm.json` conflicts, two people changed the design: settle it with them.
-5. If the schema lists several people, find out who the user is and pass `--as <id>` on every write.
+   The logs and `calls.json` merge by themselves; if `calls.json` conflicts all the same, `git checkout --ours calls.json` and commit: it is made anew each day. If `crm.json` conflicts, two people changed the design: settle it with them.
+5. If the schema lists several people, find out who the user is and pass `--as <id>` on every write, and on every `run`, `change` and `reassign`, dry runs too.
 
 ## Read
 
@@ -42,7 +42,8 @@ that writes.
 | Search records and notes | `find <words>` |
 | List and filter | `list <object> --where "SQL condition" --sort "col DESC" --cols a,b` |
 | Answer anything else | `sql "SELECT ..."` |
-| Stages, value, win rate | `pipeline` |
+| Stages, value, win rate; what closes when, against the target | `pipeline`, `pipeline --by month`, `--owner ana` |
+| Who can be written to | `list <object> --sendable`, `export <object> <file> --sendable` |
 | One record's past | `history <ref>` |
 
 `<ref>` is an id, an email or other unique value, or a name.
@@ -75,13 +76,16 @@ CRM_JSON
 Those names are an example. Use the ones in this schema. Operations:
 `add` (object, set, create_links, on_match), `set` (ref, set), `log` (kind, text, on),
 `task` (title, due, owner, on, every), `edit_task` (ref, title, due, owner, every), `done`, `reopen`, `delete`,
-`restore` (ref), `merge` (keep, drop). `add` and `set` also take `ext`, the record's id in another system:
+`restore` (ref), `merge` (keep, drop, and `"note": true` to keep what the dropped record said differently in a note). `add` and `set` also take `ext`, the record's id in another system:
 `{"hubspot":"123"}`. After that `hubspot:123` finds it. All take `source`, `at` and `force`. In `set`, `"tags+"`
 adds to a list field, `"tags-"` removes, and `""` clears. For a single `log` or `add` with text from
 someone else, use `batch` too. As single commands they take flags: `task "Send terms" --due 2026-03-06 --on "Acme pilot"`, `set "Acme pilot" amount=9000 --source "call with Jo"`, `edit_task "Send terms" --due +2d`.
 
 **Something regular** ("call her every six weeks") is a task with `every`: `6w`, `1m`, `3m`, `1y`. Doing it makes the next one.
+**"Remind me Friday"** makes a task, and a task waits until someone looks. If this session can add a calendar event or a scheduled task, offer that too, in one line.
 **The same change to many**: `change deal --where "owner='sam'" owner=ana --dry-run`. Show the count and names, then run it without `--dry-run`.
+
+**Someone leaves**: `reassign sam ana --dry-run` moves their open records and tasks. **"Don't contact me again"**: set `do_not_contact=yes` on them.
 
 **Do it, then say it.** When the user states a fact or asks for a change, write it without asking
 first. Then say in a line or two what was saved, including anything you worked out yourself. Undo is
@@ -108,6 +112,7 @@ objections. `at` is when it happened, not now. Put it on the person *and* the de
 
 **Record sources.** `source` says where a fact came from: `gmail:<message id>`, a link, "call with
 Jo". An id like `gmail:18c2` logs once per record, however often a sweep sees it.
+"Yes to 4" about an autopilot's report: `run` lists the numbered questions, `run answer 4 "yes"` settles one. Then do it.
 
 ## Trust
 

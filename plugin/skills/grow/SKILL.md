@@ -56,7 +56,7 @@ Changes still go through `crm.py`, so duplicates, stage rules and undo keep work
 
 **Every time: down, work, up**
 
-- **Down.** Run the query `crm.py db ask --dir ./crm` prints, with the result saved to a file, not shown. Then `crm.py db in <file> --dir ./crm`. It makes the folder if there is none. Repeat while it brings 5,000 at a time.
+- **Down.** Run the query `crm.py db ask --dir ./crm` prints, with the result saved to a file, not shown. Then `crm.py db in <file> --dir ./crm`. It makes the folder if there is none. Repeat while it says MORE TO FETCH.
 - **Work** in `./crm` as usual. It is only a working copy.
 - **Up**, before you finish the reply, because work that isn't sent is lost with the session. `crm.py db out` lists `.sql` files: run each, in order, as they are; if `first_is_a_migration`, apply that one as a migration. Then `crm.py db sent`.
 
@@ -82,14 +82,19 @@ Only the automation's own database login writes there. Never open the `crm` sche
 
 ## Permissions
 
-A folder and a live page are open to everyone who has them. If some people must not see others' records, they can't have either. Give them the database instead:
+A folder and a live page are open to everyone who has them. If some people must not see others' records, they can't have either. Two ways, the small one first:
+
+**Someone who only needs to look:** a saved view with just their records (horseman-crm:view), sent as a file or run for them each week. Nothing to set up, and nothing else in it.
+
+**People who look things up all day:** the database. They can read there, never change.
 
 1. In `people`, set each person's `email`, and `"sees": "own"` for those who should see only their own. The rest see `"all"`. Their own means records with them, or nobody, in the object's first `person` field, with the notes and tasks on those.
-2. Send it with `--tables`. The database then enforces it for anyone signed in to Supabase with that email. They can read, not change.
+   An object with no `person` field follows the record it links to: a gift is seen by whoever has the donor. One that leads to nobody is hidden from them.
+2. Send it with `--tables`. The database then enforces it for anyone signed in to Supabase with that email. Read `who_sees_what` in the answer to the user: it names the objects that follow another, are hidden, or are open to all.
 3. They need screens: build them in Softr or another app that signs people in through Supabase, and expose the `crm` schema to it. An app that connects with an admin login sees everything, whatever these rules say.
 4. Before anyone relies on it, sign in as one of them and check what shows.
 
-Changes still go through someone with the folder. If many people must edit under tight permissions, say so honestly: a hosted CRM fits them better.
+Changes still go through someone with the folder. If limited people must edit their own records, say so honestly: a hosted CRM fits them better.
 
 ## Sending
 

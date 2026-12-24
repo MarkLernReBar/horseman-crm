@@ -3,16 +3,15 @@
 Menus move. If a step doesn't match what the user sees, check the product's current help page. Exporting everything
 usually needs an admin.
 
-**HubSpot.** Contacts, Companies and Deals each have an Export on their list page. Choose *all properties* and *include
-associations*, CSV. Associated records come as an ids column and a names column; use the ids with
-`"system": "hubspot"` in the map. A deal with several contacts lists the ids separated by `;`, which a `many` link reads
-as it is. Deal stages may export as internal names or labels. Notes, calls, meetings and tasks are separate exports.
+**HubSpot.** Contacts, Companies and Deals each have an Export on their list page. Choose CSV, *All properties and associations on records*
+and *All associated records* (the default stops at 1,000 for each record). Associated records come as an ids column and a names column; the draft uses the ids. *Amount* is in each deal's own currency:
+with several, map *Amount in company currency* and keep the original in a text field. Deal stages may export as internal names or labels.
+Calls have their own export. Notes don't: use an activity report, or a connector that reads them.
 
 **Salesforce.** Data Export in Setup gives a zip with one CSV per object. Ids are 18 characters: map them to
-`"@id:salesforce"`, which the draft does. `AccountId` and `OwnerId` are ids, not names. `User.csv` says who each owner is: map `OwnerId`
-to `owner` with `values` if owners matter. Leads and Contacts are separate; people in both
-share an email, so import Contacts first and Leads after with the default matching. `OpportunityContactRole.csv` holds
-who is on each deal.
+`"@id:salesforce"`, which the draft does. `OwnerId` holds ids too: `User.csv` says whose, and the look prints a line to fill in. Leads and Contacts are separate; people in both
+share an email, so import Contacts first and Leads after with the default matching. `OpportunityContactRole.csv` says
+who is on each deal: import it into the deal object, last.
 
 **Pipedrive.** Export organizations, people, deals, activities and notes, each as CSV, from the export settings. If the export
 offers a choice of columns, take the ID ones: without them, records are tied together by name. Columns come out as `Deal - Title`. A person's several emails are in separate

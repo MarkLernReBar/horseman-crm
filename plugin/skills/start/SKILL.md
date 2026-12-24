@@ -17,7 +17,7 @@ Speed and accuracy on the ten things that matter beat coverage of a thousand.
 ## 1. One question at most
 
 Say in a sentence what you will do: read their sent mail and calendar for the last year, only read, and show them what you found before keeping
-anything. If they asked for this, that is enough of a yes. Ask one thing only if you can't tell: what the business does. Their domain's website and
+anything. If they named their email or inbox, that is enough of a yes. If they only said "set me up" or "get started", wait for a yes before opening the mailbox. Ask one thing only if you can't tell: what the business does. Their domain's website and
 the mail itself usually say.
 
 No mail connector? Offer to connect one. If they'd rather not, go to horseman-crm:build.
@@ -26,13 +26,14 @@ No mail connector? Offer to connect one. If they'd rather not, go to horseman-cr
 
 Search sent mail for the last 12 months, all pages, and calendar events from 6 months back to 2 months ahead. Ask for the fewest fields the tool allows
 (sender, recipients, date, subject), and have results saved to files, not shown. In Gmail: `in:sent newer_than:365d`. Sent mail is the point: a person the user
-wrote to is a relationship; a person who wrote to them is mostly noise.
+wrote to is a relationship. Then the inbox of the last 60 days, for the opposite: people who asked and never got an answer. In Gmail: `in:inbox newer_than:60d -category:promotions -category:social -category:forums`, with the snippet.
 
 ```bash
 crm.py scan <saved files...> --me them@theirbusiness.com --me other@address.com
 ```
 
-It counts, per person: threads, who wrote last, meetings, the next meeting, subjects. It leaves out robots, colleagues and people they never answered.
+It counts, per person: threads, who wrote last, meetings, the next meeting, subjects. It leaves out robots and colleagues, and lists apart who **wrote and was never answered**, forms on their website included. It guesses who is real from the words: you decide.
+It ends in an error if a file was cut off: fetch that one again.
 Give every address they send from, or their own mail is counted as someone else's.
 
 ## 3. Leave their life out of it
@@ -54,7 +55,7 @@ If they run more than one business and you can't tell which this is for, ask tha
 
 ## 4. Read what matters
 
-Open in full the threads that look like live business: about 30, newest first, starting with *you owe a reply*, a next meeting, or several threads. For each, note:
+Open in full the threads that look like live business: about 30, newest first, starting with the never answered who ask for something, *you owe a reply*, a next meeting, or several threads. For each, note:
 who and what company, what they want, where it stands, money and dates that were stated, what each side promised, and the message id. Quote nothing private.
 
 Then work out how this business sells from what you just read: what moves (a deal, a job, a project), the steps the won ones really went through, the size that sets the price.
@@ -76,7 +77,7 @@ Run `check`, then `brief`.
 
 Lead with what they didn't know. In this order, short:
 
-1. **"You owe these people something."** Up to five, each with who, what was promised, and when.
+1. **"These asked and never heard back,"** then **"You owe these people something."** Up to five of each, with who, what was asked or promised, and when. Check for a reply from another address before you say never.
 2. **"These went quiet."** The most valuable first, with how long and the last thing said.
 3. **What's open**, by stage, with the total and how many have no amount.
 4. How it is set up, in a sentence, and what you left out.

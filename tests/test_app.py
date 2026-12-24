@@ -68,6 +68,24 @@ class Agree(Base):
         self.edit_schema(ren)
         self.same()
 
+    def test_a_start_date_moves_back_and_never_forward(self):
+        self.ok("add", "company", "name=A", "--at", "2026-05-01")
+        self.ok("add", "deal", "name=D", "company=A", "--at", "2026-05-01")
+        c = crm.Crm(self.d)
+        a, d = [i for o in ("company", "deal") for i, r in c.recs.items() if r["o"] == o]
+        ev = lambda k, i, began, **x: dict({"t": "2099-06-0%dT10:00:00.000000Z" % k, "w": "p%d" % (k % 2), "tx": "tx_moved000%d" % k, "n": 0, "op": "put", "id": i, "began": began}, **x)
+        evs = [ev(1, a, "2026-03-01"), ev(2, a, "2026-04-01"), ev(3, a, "2026-02-01T08:00:00Z"), ev(4, d, "2026-01-01", set={"problem": "x"}), ev(5, a, "2027-01-01"),
+               ev(6, a, "2020-01-01"), dict(ev(7, a, None), op="undo", target="tx_moved0006"), ev(8, a, "soon"), ev(9, a, 5)]
+        for order in (evs, evs[::-1]):  # two people's logs, whichever is read first
+            for f in ("p0", "p1"):
+                with open(self.d + "/log/%s.jsonl" % f, "w", encoding="utf-8") as h:
+                    h.writelines(json.dumps(e) + "\n" for e in order if e["w"] == f)
+            c = self.same()
+            self.assertEqual((c.recs[a]["created"], c.recs[d]["created"], c.stage_since()[d]), ("2026-02-01T08:00:00Z", "2026-01-01", "2026-05-01"))
+            self.assertEqual(len(set(c.bad)), 2)
+            got = node(c.schema, c.events()[::-1])
+            self.assertEqual(got["recs"][a]["c"], "2026-02-01T08:00:00Z")
+
     def test_page_writes_what_the_script_reads(self):
         self.ok("add", "company", "name=Acme", "domain=acme.com")
         c = crm.Crm(self.d)
@@ -95,11 +113,52 @@ class Agree(Base):
         self.assertEqual(self.rows("SELECT text FROM activities WHERE text='wrong'"), [])
         self.assertIn("1 problem", self.ok("check"))  # only the company it was left without
 
+    def test_adding_by_hand_writes_what_the_script_writes(self):
+        def alter(s):
+            f = s["objects"]["deal"]["fields"]
+            f["stage"]["options"][0].update(needs=["amount"], on_enter={"task": "Qualify {title}", "in_days": 2})
+            f["source"] = {"type": "choice", "options": ["web", "referral"], "default": "web", "required": True}
+            s.update(people=[{"id": "me", "name": "Me"}, {"id": "bo", "name": "Bo"}])
+        self.edit_schema(alter)
+        self.ok("add", "company", "name=Acme Inc.", "domain=acme.com", "--as", "me")
+        self.ok("add", "contact", "name=Jo", "email=jo@acme.com", "--as", "me")
+        c = crm.Crm(self.d)
+        add = lambda o, **v: [dict({"do": "add", "object": o, "set": {k: x for k, x in v.items() if k != "force"}}, **({"force": True} if "force" in v else {}))]
+        cases = [(add("deal", name="Pilot", company="Acme", owner="me"), "amount"),                              # the first stage's needs
+                 (add("deal", name="Pilot", company="Acme", owner="me", amount="5k"), None), (add("deal", name="pilot", company="Acme", amount="1"), "already"),
+                 (add("deal", name="pilot", company="Acme", amount="1", force=1), None), (add("deal", name="Loose", company="Acme", amount="1", source=""), None),
+                 (add("contact", name="X", email="JO@acme.com", force=1), "already"), (add("contact", name="Jo", email="", company="Zed"), "Zed"),
+                 (add("contact", name="Jo", email="jo@home.com", company="Acme"), None), (add("company", name="ACME"), "already"), (add("company", name=" "), "a company needs a name"),
+                 ([{"do": "add", "object": "company", "as": "new0", "set": {"name": "Zed"}}, {"do": "add", "object": "contact", "set": {"name": "Al", "company": "$new0"}}], None),
+                 ([{"do": "set", "ref": "Loose", "set": {"name": ""}}], "a deal needs a name"), ([{"do": "set", "ref": "Loose", "set": {"company": ""}}], None)]
+        names = {}
+        plain = lambda es: [{k: names.get(v, v) if not isinstance(v, dict) else {a: names.get(b, b) if isinstance(b, str) else b for a, b in v.items()} for k, v in e.items() if k not in ("t", "tx", "src", "id", "on") and v} for e in es]
+        got = node(c.schema, c.events(), [x for x, _ in cases])
+        page = {}
+        for e in got["events"]:
+            page.setdefault(e["tx"], []).append(e)
+        for (ops, stop), m in zip(cases, got["made"]):
+            c = crm.Crm(self.d, "me")
+            try:
+                c.run(ops)
+                said, out = None, list(c.out)
+                c.commit()
+            except crm.CrmError as x:
+                said, out = str(x), []
+            self.assertEqual("stop" in m, said is not None, (ops, m, said))
+            if stop:
+                self.assertIn(stop, m["stop"])
+            else:
+                mine = [e for e in page[m["tx"]] if e["op"] != "ran"]
+                for es in (mine, out):
+                    names.update({e["id"]: e["set"].get("name") for e in es if e["op"] == "put" and e.get("o")})
+                self.assertEqual(plain(mine), plain(out), ops)
+
     def test_page_reads_typed_values_as_the_script_does(self):
         """"12,50" once became 1250 on the page, and an extension became part of the phone number."""
         typed = {"money": ["1200", "1,200", "12,50", "1.234,56", "1.234.567", "(500)", "500-", "5k", "1.5m", "2bn", "3mm", "$1,200", "1 200", "1'200", "USD 500", "\u20ac50", "\u22125", ".5", "abc", "1e5", "--5", "1,234,567.89"],
-                 "number": ["12,50", "5%", "$5", "1.234,56"], "phone": ["555-123-4567", "(555) 123-4567 x12", "555 123 4567 ext. 9", "0044 20 7946 0958", "+44 20 7946 0958", "1 555 123 4567", "1234"],
-                 "email": ["A@B.com", "mailto:x@y.co", "a@b"], "domain": ["https://www.Acme.com/x?y", "a@acme.com", "acme"], "url": ["acme.com", "javascript:alert(1)", "a b"], "bool": ["yes", "0", "maybe"],
+                 "number": ["12,50", "5%", "$5", "1.234,56"], "phone": ["555-123-4567", "(555) 123-4567 x12", "555 123 4567 ext. 9", "212-555-0101 #12", "212-555-0101 extension 5", "+44 (0)20 7946 0958", "212-555-0101 / 518-555-0199", "555-0101, 555-0102", "212-555-0101 call after 5", "030/1234567", "(212) 555-0101 mobile", "0044 20 7946 0958", "+44 20 7946 0958", "1 555 123 4567", "1234"],
+                 "email": ["A@B.com", "mailto:x@y.co", "a@b"], "domain": ["https://www.Acme.com/x?y", "a@acme.com", "acme", "a.com,b.com"], "url": ["acme.com", "javascript:alert(1)", "a b"], "bool": ["yes", "0", "maybe"],
                  "date": ["2026-2-3", "2026/02/03", "12/24/2026", "3/4/2027", "24.12.2026", "Dec 24, 2026", "24 Dec 2026", "+2w", "2026-02-30", "Tuesday, Dec 1 2026", "1st Jan 2027", "next friday"],
                  "datetime": ["2026-12-24 10:00", "2026-07-01 09:00", "2026-12-24T10:00:00Z", "2026-12-24T10:00:00-0500", "12/24/2026 3:15 PM", "2026-12-24"], "person": ["Ana", "ana li", "ANA@home.com", "zed"]}
         for order in (None, "mdy", "dmy"):
@@ -239,6 +298,18 @@ class Cloud(Base):
         self.assertEqual(len(self.rows("SELECT * FROM tasks")), 1)  # rules ran once, not once per session
         self.assertIn("1 problem", self.ok("check"))  # only the company it was left without
 
+    def test_a_merged_start_date_reaches_the_page(self):
+        db = FakeDb()
+        for k in 1, 2:
+            self.ok("add", "company", "name=A%d" % k, "--at", "2026-0%d-01" % (5 - k))
+        self.push(db)
+        self.ok("merge", "A1", "A2")
+        self.push(db)
+        home, self.d = self.d, os.path.join(self.tmp, "phone")
+        self.ok("cloud", "in", *db.dump(self.tmp), "--slug", "abc")
+        self.assertEqual(self.rows("SELECT name, created_at FROM company"), [{"name": "A1", "created_at": "2026-03-01"}])
+        self.d = home
+
     def test_big_and_packed(self):
         db = FakeDb()
         self.batch(*[{"do": "add", "object": "company", "set": {"name": "Company number %d" % i, "size": i}} for i in range(4000)])
@@ -306,7 +377,7 @@ class Cloud(Base):
         soon = crm.utc(datetime.now(timezone.utc) + timedelta(days=1))
         call = lambda i, who, at=soon: {"id": i, "at": at, "title": "Terms", "with": [who], "goal": "Agree a start date", "owed": ["The security doc"]}
         self.assertIn("no time zone", self.no(2, "calls", "-", stdin=json.dumps([call("a", "jo@acme.com", "2030-01-01T10:00:00")])))
-        self.assertIn("nothing saved", self.no(2, "calls", "-", stdin=json.dumps([call("a", "jo@acme.com"), call("b", "nobody@x.com")])))
+        self.assertIn("nothing saved", self.no(2, "calls", "-", stdin=json.dumps([call("a", "jo@acme.com"), call("b", "Nobody Known")])))
         self.ok("calls", "-", stdin=json.dumps([call("a", "jo@acme.com"), call("b", "bo@acme.com"), call("old", "bo@acme.com", "2020-01-01T10:00:00Z")]))
         self.ok("calls", "-", stdin=json.dumps(dict(call("b", "bo@acme.com"), title="Moved")))
         self.assertEqual([x["title"] for x in json.loads(self.ok("calls", "--json"))], ["Terms", "Moved"])

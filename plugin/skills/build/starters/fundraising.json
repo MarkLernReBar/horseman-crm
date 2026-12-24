@@ -23,7 +23,8 @@
         "email": {"type": "email", "unique": true, "many": true},
         "firm": {"type": "link", "to": "firm"},
         "can_say_yes": {"type": "bool", "means": "A partner with a vote"},
-        "intro_path": {"type": "text", "means": "Who can introduce us, and how well they know each other"}
+        "intro_path": {"type": "text", "means": "Who can introduce us, and how well they know each other"},
+        "do_not_contact": {"type": "bool", "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"}
       }
     },
     "conversation": {
@@ -37,11 +38,11 @@
         "stage": {
           "type": "stage",
           "options": [
-            {"name": "to approach", "kind": "open", "p": 0.02, "stale_days": 14},
-            {"name": "intro asked", "kind": "open", "p": 0.05, "stale_days": 4, "on_enter": {"task": "Nudge the introducer: {title}", "in_days": 3}},
-            {"name": "first meeting", "kind": "open", "p": 0.1, "stale_days": 7},
-            {"name": "partner meeting", "kind": "open", "p": 0.3, "stale_days": 5},
-            {"name": "diligence", "kind": "open", "p": 0.5, "stale_days": 4},
+            {"name": "to approach", "kind": "open", "stale_days": 14},
+            {"name": "intro asked", "kind": "open", "stale_days": 4, "on_enter": {"task": "Nudge the introducer: {title}", "in_days": 3}},
+            {"name": "first meeting", "kind": "open", "stale_days": 7},
+            {"name": "partner meeting", "kind": "open", "stale_days": 5},
+            {"name": "diligence", "kind": "open", "stale_days": 4},
             {"name": "committed", "kind": "won", "needs": ["amount"]},
             {"name": "passed", "kind": "lost", "needs": ["pass_reason"]}
           ]

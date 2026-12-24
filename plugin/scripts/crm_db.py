@@ -45,7 +45,7 @@ create or replace function crm._me() returns text language sql stable security d
 create or replace function crm._all() returns boolean language sql stable security definer set search_path = '' as $fn$
   select exists (select 1 from crm._people p where p.id = crm._me() and p.sees = 'all') $fn$;
 """
-FIXED = """create table crm.records (id text primary key, object text not null, title text, owner text);
+FIXED = """create table crm.records (id text primary key, object text not null, title text, owner text, seen_by text[] default '{}');  -- seen_by: who may see it of those who see only their own; null when everyone may. Nobody, when a version that doesn't know it wrote the row
 create index on crm.records (object);
 create table crm.links (from_id text not null, field text not null, to_id text not null);
 create index on crm.links (from_id);
@@ -60,7 +60,7 @@ create table crm.task_on (task_id text not null, record_id text not null);
 create index on crm.task_on (record_id);
 create index on crm.task_on (task_id);
 """
-MINE = {"records": "crm._all() or (crm._me() is not null and (owner is null or owner = crm._me()))",
+MINE = {"records": "crm._all() or (crm._me() is not null and (seen_by is null or crm._me() = any(seen_by)))",
         "links": "exists (select 1 from crm.records r where r.id = from_id)", "activity_on": "exists (select 1 from crm.records r where r.id = record_id)",
         "task_on": "exists (select 1 from crm.records r where r.id = record_id)", "activities": "exists (select 1 from crm.activity_on x where x.activity_id = activities.id)",
         "tasks": "crm._all() or owner = crm._me() or exists (select 1 from crm.task_on x where x.task_id = tasks.id)"}
@@ -82,10 +82,66 @@ def js(x):
     return lit(json.dumps(x, ensure_ascii=False, separators=(",", ":")).replace("\\u0000", "")) + "::jsonb"
 
 
+def seen_by(c, live, who):
+    """{id: the people it belongs to, or None when it is nobody's and so everyone's}. An object with no person field follows the
+    first link that leads to somebody's record, or else the records that link to it; what belongs to no one that way is for those who see all."""
+    out, busy, into = {}, set(), {}
+    as_list = lambda v: v if isinstance(v, list) else [] if v in (None, "") else [v]
+    links = {n: sorted((f for f, d in o["fields"].items() if d["type"] == "link"), key=lambda f: as_list(o["fields"][f]["to"]) == [n]) for n, o in c.objects.items()}
+    for i, r in live.items():
+        for f in links[r["o"]]:
+            for t in as_list(r["f"].get(f)):
+                into.setdefault(t, []).append(i)
+
+    def of(i):
+        """(whether anyone can be told from it, who)"""
+        if i in out:
+            return out[i]
+        r = live[i]
+        if who[r["o"]]:
+            out[i] = (True, as_list(r["f"].get(who[r["o"]])) or None)
+            return out[i]
+        if i in busy or len(busy) > 200:
+            return False, None
+        busy.add(i)
+        got = [[of(t) for t in as_list(r["f"].get(f)) if t in live] for f in links[r["o"]]]
+        got = [[p for ok, p in x if ok] for x in got]
+        if not any(got):
+            got = [[of(t)[1] for t in into.get(i, ()) if who[live[t]["o"]]]]
+        busy.discard(i)
+        first = next((x for x in got if any(x)), None)
+        x = (True, sorted({p for y in first for p in y or ()})) if first else (any(map(bool, got)), None)
+        out[i] = x
+        return x
+    return {i: p if ok else [] for i, (ok, p) in ((i, of(i)) for i in live)}
+
+
+def whose(c):
+    return {n: next((f for many in (False, True) for f, d in o["fields"].items() if d["type"] == "person" and bool(d.get("many")) == many), None) for n, o in c.objects.items()}
+
+
+def told(c):
+    """What someone limited to their own records will and won't see, where that isn't plain from the design."""
+    if not any(p.get("sees") == "own" for p in c.people.values()):
+        return []
+    who, live, L = whose(c), {i: r for i, r in c.recs.items() if not r["deleted"] and r["o"] in c.objects}, []
+    seen = seen_by(c, live, who)
+    for n in c.objects:
+        got = [seen[i] for i, r in live.items() if r["o"] == n]
+        hid, all_ = sum(p == [] for p in got), sum(p is None for p in got)
+        if not who[n]:
+            L.append("%s has no person field, so each one is shown to whoever has the record it is linked to: %d of %d are linked to nobody's and hidden from people who see only their own%s. Add a person field to decide it there"
+                     % (n, hid, len(got), "; %d are linked to a record without an owner and shown to everyone" % all_ if all_ else ""))
+        elif all_:
+            L.append("%s: %d of %d have nobody in '%s' and are shown to everyone" % (n, all_, len(got), who[n]))
+    return L
+
+
 def shape(c):
     """The tables, and every row they should hold. {table: {id: row as sql}}"""
     q = lambda n: '"%s"' % n
     ddl, rows = [], {}
+    c.db(c.objects)
     for n, o in c.objects.items():
         sf, cols, kinds = c.stage_of[n], [], []
         got, data, _ = c.select('SELECT * FROM "%s"' % n, 10 ** 8)
@@ -107,9 +163,11 @@ def shape(c):
         fix = lambda v, k: lit(None if v is None else json.loads(v), True) if k[0] == "text[]" and v is not None else lit(bool(v)) if k[0] == "boolean" and v is not None else \
             lit(str(v)) if v is not None and k[0] in ("text", "text primary key", "date", "timestamptz") else lit(v)
         rows[n] = {r[0]: "(" + ",".join(fix(v, k) for v, k in zip(r, kinds)) + ")" for r in data}
-    who = {n: next((f for f, d in o["fields"].items() if d["type"] == "person" and not d.get("many")), None) for n, o in c.objects.items()}
+    who = whose(c)
     live = {i: r for i, r in c.recs.items() if not r["deleted"] and r["o"] in c.objects}
-    rows["records"] = {i: "(%s)" % ",".join(map(lit, (i, r["o"], c.title(i), r["f"].get(who[r["o"]]) if who[r["o"]] else None))) for i, r in live.items()}
+    seen = seen_by(c, live, who)
+    own = lambda r: next((x for x in [r["f"].get(who[r["o"]])] if isinstance(x, str)), None) if who[r["o"]] else None
+    rows["records"] = {i: "(%s,%s)" % (",".join(map(lit, (i, r["o"], c.title(i), own(r)))), lit(seen[i], seen[i] is not None)) for i, r in live.items()}
     acts = {i: a for i, a in c.acts.items() if not a["deleted"]}
     rows["activities"] = {i: "(%s)" % ",".join(map(lit, (i, a["at"], a["kind"], a["text"], a["by"], a["src"]))) for i, a in acts.items()}
     tasks = {i: t for i, t in c.tasks.items() if not t["deleted"]}
@@ -155,6 +213,8 @@ def push(m, root, c, out, tables=False):
     """What the database lacks, as .sql files in the order to run them."""
     cloud = m.part("cloud")
     st = cloud._state(root, STATE)
+    if st.get("more"):
+        raise m.CrmError("there is more to bring in first: this folder has only part of the database. Repeat 'db ask' and 'db in' until it says that was all")
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
         if f.endswith(".sql"):
@@ -288,11 +348,12 @@ def find(x):
 def pull(m, root, texts):
     """Bring in what others wrote to the database, through the same checks as a live page."""
     cloud, docs, inbox, top, there, sign = m.part("cloud"), [], [], 0, False, None
+    more = False
     for text in texts:
         x = find(text)
         if not x:
             raise m.CrmError("that isn't the answer to the question 'db ask' prints")
-        there = bool(x.get("tables"))
+        there, more = bool(x.get("tables")), len(x["events"]) == PAGE
         sign = next((d.get("j") for d in x["meta"] if isinstance(d, dict) and d.get("id") == "tables"), None)
         docs += [{"id": d["id"], "data": {"j": d["j"]}} for d in x["meta"] if isinstance(d, dict) and d.get("id") in cloud.META and isinstance(d.get("j"), str)]
         for r in x["events"]:
@@ -310,6 +371,7 @@ def pull(m, root, texts):
         if os.path.exists(tmp):
             os.remove(tmp)
     st = cloud._state(root, STATE)
+    st["more"] = more
     st["logdocs"], st["seq"] = {}, max(top, st.get("seq") or 0)
     c = m.Crm(root, cloud._anyone(root))
     if there and not any(e["n"] >= st["known"].get(tx, 0) for tx, t in c.txs.items() for e in t["events"]):
@@ -322,7 +384,7 @@ def pull(m, root, texts):
     if fresh:
         st["base"], st["people"] = sha(BASE, 12), json.dumps(folk(m, c))
     cloud._save(m, root, st, STATE)
-    return new, fresh, [r for r in inbox if r["id"] not in (st.get("filed") or [])]
+    return new, fresh, more, [r for r in inbox if r["id"] not in (st.get("filed") or [])]
 
 
 def ask(m, root, page=PAGE):
@@ -330,8 +392,10 @@ def ask(m, root, page=PAGE):
     return ASK % (max(0, (m.part("cloud")._state(root, STATE).get("seq") or 0) - 1000), page)
 
 
-def came_in(c, new, fresh, inbox):
+def came_in(c, new, fresh, more, inbox):
     print("%s: %d new event(s) from the database" % ("folder created" if fresh else "folder updated", new))
+    if more:
+        return print("MORE TO FETCH: that was one part of it. Run the query 'crm.py db ask' prints now, then 'db in' again, before anything else")
     n = c.catch_up()
     for x in c.notes:
         print(x)
@@ -353,11 +417,13 @@ def cmd_db(a, c_of, m, root):
         for p in a.files:
             with open(p, encoding="utf-8-sig") as f:
                 texts.append(f.read())
-        new, fresh, inbox = pull(m, root, texts)
-        came_in(c_of(), new, fresh, inbox)
+        got = pull(m, root, texts)
+        came_in(c_of(), *got)
     elif a.action == "out":
-        files = push(m, root, c_of(), out, a.tables)
-        m.dump({"run_in_order": files, "bytes": sum(map(os.path.getsize, files)), "first_is_a_migration": bool(files and files[0].endswith("_setup.sql")), "next": "crm.py db sent" if files else "nothing to send"})
+        c = c_of()
+        files = push(m, root, c, out, a.tables)
+        say = told(c) if a.tables or cloud._state(root, STATE).get("ddl") else []
+        m.dump({**({"who_sees_what": say} if say else {}), "run_in_order": files, "bytes": sum(map(os.path.getsize, files)), "first_is_a_migration": bool(files and files[0].endswith("_setup.sql")), "next": "crm.py db sent" if files else "nothing to send"})
     elif a.action == "sent":
         print("noted: %d change(s) are in the database" % sent(m, root))
     elif a.action == "filed":

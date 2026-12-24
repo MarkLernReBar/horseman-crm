@@ -12,6 +12,8 @@ description: >
 The page is a private Claude artifact with its own database. The database holds the same log as a CRM folder, so any Claude session can pick the
 CRM up from it, work, and put it back. For many people the page is the CRM, and no folder is kept anywhere.
 
+By hand, without Claude, they can press Add on a list, the pipeline or a company, change any field, move cards, set tasks, and log a call, meeting, email or note with its time.
+
 `crm.py` means `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/crm.py"`. Tool names below may differ slightly in your session; if there is no way to publish
 an artifact with a database here, say so and keep the CRM in a folder.
 
@@ -32,7 +34,7 @@ an artifact with a database here, say so and keep the CRM in a folder.
 **Down.** Read three collections, `meta`, `base` and `log`, all pages, saved to files and not shown. Then:
 
 ```bash
-crm.py cloud in <the files> --dir ./crm --slug <artifact id>
+crm.py cloud in <the files> --dir ./crm --slug <artifact id>      # several people: --as <who this is>
 ```
 
 It creates the folder if there isn't one, or adds what is new if there is. It then runs the CRM's rules on any change from the page that hasn't had them, such as one made on a page published before 0.11.0. Lines marked
@@ -51,14 +53,19 @@ Write each list in `write_files` with the tool that writes database documents fr
 refused because a document changed, someone else got there first: go down again, then up. Changes can't overwrite each other; only the schema, playbook, views and plays can, and
 the script says when both sides changed one.
 
+**If it says documents are damaged**, stop and tell them: the rest came in, nothing there was overwritten, and what is missing may still be in a folder. The way out is a new page: publish one, then `cloud out --slug <new artifact id>` sends everything.
+
 Read the collections once at the start of a conversation. Go down again only if time has passed or they say they changed something on the page.
 
 ## Sharing it
 
-The owner shares it from the page. A teammate needs to be a **Contributor** to use it: Viewers see an empty page by design. First add everyone to `people` in the schema,
+The owner shares it from the page. A teammate needs to be a **Contributor** to use it: a role Claude has only on Team and Enterprise plans (support.claude.com, December 2026).
+On Pro and Max people can be invited by email as Viewer, Commenter or Editor. Claude's help doesn't say whether such an Editor can save data, and an Editor can change the page itself: try it with one person before relying on it, or share a folder or a database instead (horseman-crm:grow). For people outside the owner's organization, the box that uses Claude may not work. Viewers see an empty page by design. First add everyone to `people` in the schema,
 so each change has a name on it; the page asks each person once who they are. Everyone who can use it can see all of it. Never suggest a public link.
 
 ## What the page can't do
+
+A page holds up to 100 MB or 25,000 saved documents, whichever comes first. A change made there is one document until the next time up packs them. Long before that, suggest the database.
 
 Formulas and views run here, not on the page: calculated values are as of the last time you went up. Rules that wait for a date or a silence run with `tick`, here. Rules that answer a change, stage requirements,
 duplicates and follow-up tasks do work on the page, at once. Say this if it matters to what they are doing.

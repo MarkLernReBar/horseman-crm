@@ -13,7 +13,8 @@
         "phone": {"type": "phone", "unique": true, "many": true},
         "email": {"type": "email", "unique": true, "many": true},
         "found_us": {"type": "choice", "options": ["referral", "search", "repeat", "sign or truck", "other"]},
-        "referred_by": {"type": "link", "to": "customer"}
+        "referred_by": {"type": "link", "to": "customer"},
+        "do_not_contact": {"type": "bool", "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"}
       }
     },
     "site": {
@@ -37,10 +38,10 @@
         "status": {
           "type": "stage",
           "options": [
-            {"name": "enquiry", "kind": "open", "p": 0.3, "stale_days": 2, "means": "They asked; we have not looked yet"},
-            {"name": "quoted", "kind": "open", "p": 0.5, "stale_days": 5, "needs": ["price"], "on_enter": {"task": "Chase quote: {title}", "in_days": 3}},
-            {"name": "booked", "kind": "open", "p": 0.95, "stale_days": 30, "needs": ["price", "visit_date"]},
-            {"name": "work done", "kind": "open", "p": 0.98, "stale_days": 7, "on_enter": {"task": "Send invoice: {title}", "in_days": 0}},
+            {"name": "enquiry", "kind": "open", "stale_days": 2, "means": "They asked; we have not looked yet"},
+            {"name": "quoted", "kind": "open", "stale_days": 5, "needs": ["price"], "on_enter": {"task": "Chase quote: {title}", "in_days": 3}},
+            {"name": "booked", "kind": "open", "stale_days": 30, "needs": ["price", "visit_date"]},
+            {"name": "work done", "kind": "open", "stale_days": 7, "on_enter": {"task": "Send invoice: {title}", "in_days": 0}},
             {"name": "paid", "kind": "won", "on_enter": {"task": "Ask for a review: {title}", "in_days": 2}},
             {"name": "lost", "kind": "lost", "needs": ["lost_reason"]}
           ]
@@ -48,6 +49,17 @@
         "price": {"type": "money"},
         "visit_date": {"type": "date", "deadline": true},
         "lost_reason": {"type": "choice", "options": ["price", "too slow", "went elsewhere", "no reply", "not our work"]}
+      }
+    },
+    "quote_line": {
+      "means": "One line of a quote. Leave these out and the quote is one line: the job and its price",
+      "title": "item",
+      "allow_same_name": true,
+      "fields": {
+        "item": {"type": "text", "means": "As the customer should read it"},
+        "job": {"type": "link", "to": "job", "required": true},
+        "quantity": {"type": "number"},
+        "price_each": {"type": "money", "means": "Price of one"}
       }
     }
   }

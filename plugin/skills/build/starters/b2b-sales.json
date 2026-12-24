@@ -24,7 +24,8 @@
         "email": {"type": "email", "unique": true, "many": true},
         "phone": {"type": "phone", "many": true},
         "role": {"type": "text", "means": "Job title as they write it"},
-        "company": {"type": "link", "to": "company"}
+        "company": {"type": "link", "to": "company"},
+        "do_not_contact": {"type": "bool", "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"}
       }
     },
     "deal": {
@@ -39,9 +40,9 @@
         "stage": {
           "type": "stage",
           "options": [
-            {"name": "qualifying", "kind": "open", "p": 0.1, "stale_days": 10, "means": "They agreed to talk; we don't know yet if the problem is real"},
-            {"name": "evaluating", "kind": "open", "p": 0.3, "stale_days": 10, "needs": ["problem"], "means": "Confirmed problem, actively comparing options"},
-            {"name": "proposal", "kind": "open", "p": 0.6, "stale_days": 7, "needs": ["amount", "close_date"], "means": "They have a price in writing", "on_enter": {"task": "Follow up on proposal: {title}", "in_days": 3}},
+            {"name": "qualifying", "kind": "open", "stale_days": 10, "means": "They agreed to talk; we don't know yet if the problem is real"},
+            {"name": "evaluating", "kind": "open", "stale_days": 10, "needs": ["problem"], "means": "Confirmed problem, actively comparing options"},
+            {"name": "proposal", "kind": "open", "stale_days": 7, "needs": ["amount", "close_date"], "means": "They have a price in writing", "on_enter": {"task": "Follow up on proposal: {title}", "in_days": 3}},
             {"name": "won", "kind": "won", "needs": ["amount"], "means": "Signed"},
             {"name": "lost", "kind": "lost", "needs": ["lost_reason"], "means": "They said no, or went silent past the point of return"}
           ]

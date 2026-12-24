@@ -1,12 +1,14 @@
 # Horseman CRM
 
-**The headless CRM.** A free CRM that lives in Claude. No app to log in to, no seats, no bill.
+**The headless CRM.** A free CRM that lives in Claude. No CRM app to log in to, no CRM bill: you use the Claude plan you have.
 
 You talk to Claude. Horseman builds a CRM around your business from your inbox, a spreadsheet or a sentence, keeps it current, and draws whatever you need to see.
 
 ![The live page: what to do today, who has gone quiet, and a box to say what happened. Made-up company](plugin/docs/live.png)
 
 ## Install
+
+On claude.ai or in the Claude desktop app: **Customize > Plugins > Add > Add marketplace**, choose **Add from a repository**, give it `MarkLernReBar/horseman-crm`, and add Horseman CRM.
 
 In Claude Code:
 
@@ -15,7 +17,7 @@ In Claude Code:
 /plugin install horseman-crm@horseman-crm
 ```
 
-Then say **"set me up"**, or "build me a CRM" and a sentence about your business.
+Then connect your email and say **"set me up"**, or say "build me a CRM" and a sentence about your business.
 
 **[What it does, what it doesn't, and what happens to your data](plugin/README.md)**
 
