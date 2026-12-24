@@ -148,7 +148,7 @@ def thousands(mp, rows, path):
         if t.get("d", {}).get("type") == "money":
             odd = [(n, r) for n, r in rows if re.match(r"^\D*[1-9]\d{0,2}\.\d{3}\D*$", r.get(h) or "")]
             says = lambda x: any(re.search(x + r"\D*$", r.get(h) or "") for _, r in rows)
-            point, comma = says(r"\d\.(\d{1,2}|\d{4,})") or says(r"\d,\d{3}(\.\d+)?"), says(r"\d,\d{1,2}")
+            point, comma = says(r"\d\.(\d{1,2}|\d{4,})") or says(r"\d,\d{3}(\.\d+)?"), says(r"\d,\d{1,2}") or says(r"\d\.\d{3}\.\d{3}")
             if odd and comma and not point:
                 print("'%s': the point parts thousands there, as in the other amounts: '%s' is read as %s (%d like it)" % (h, odd[0][1][h], odd[0][1][h].replace(".", ""), len(odd)))
                 for _, r in odd:
@@ -768,9 +768,10 @@ def cmd_import(a, c, m):
         if twins:
             print("%d of them are here already, by name and details, with no id to tell them apart: they count twice%s" % (len(twins), "" if len(twins) * 2 < n["added"] or a.force else ", so the import itself will ask for --force"))
         if wrong:
-            print("%d phone numbers in the CRM have something else run into them, from an import by an older version. Set them right:" % len(wrong))
+            print("%d phone numbers in the CRM have something else run into them, from an import by an older version. If the number below each is right, run its line:" % len(wrong))
             for line, i, f, y, x in wrong[:20]:
-                print("  '%s' [%s] %s is %s; line %d says '%s'" % (c.title(i)[:60], i, f, y, line, x[:60]))
+                first = re.split(r"[A-Za-z]", x)[0].strip(" ,;:/(")
+                print("  '%s' [%s] %s is %s; line %d says '%s'\n      crm.py set %s %s=\"%s\"" % (c.title(i)[:60], i, f, y, line, x[:60], i, f, first if len(re.sub(r"\D", "", first)) > 6 else "THE NUMBER"))
             if len(wrong) > 20:
                 print("  and %d more" % (len(wrong) - 20))
         if folds or apart or any(x[-1] for x in again):
@@ -870,19 +871,33 @@ def proof(a, c, m, o, said, vf):
 LIKELY, BARE = "probably the same", "one of the two is nearly empty"
 
 
-def bare(c, m, o, i, j):
-    """Two records of one name where one says next to nothing and nothing in it speaks against the other, and there is no third it could belong to."""
+def pinned(c, m, o, i):
+    """What says which business or person a record is: a place, a phone, an email, a domain, a page, a record it belongs to.
+    Not what an old CRM fills in by itself, like a traffic source or a count of 0."""
     ob = c.objects[o]
+    tells = lambda f, d: d["type"] in ("email", "phone", "domain", "url", "link") or d.get("unique") or d["type"] in ("text", "choice") and (m.PLACE.search(f) or re.search(r"(^|_)(linkedin|website|web|site|domain|url|email|phone|mobile)(_|$)", f))
+    return {f: {m.phone_key(x) if d["type"] == "phone" else str(x).strip().casefold() for x in m.as_list(c.recs[i]["f"][f])}
+            for f, d in ob["fields"].items() if f != ob["title"] and c.recs[i]["f"].get(f) not in (None, "", []) and tells(f, d)}
+
+
+def bare(c, m, o, i, j):
+    """Two records of one name where one hardly says who it is, nothing in it speaks against the other, and there is no third it could belong to:
+    what the user should know about them, or None."""
     if c.stage_of.get(o):
-        return False
-    fs = {f: d for f, d in ob["fields"].items() if f != ob["title"] and d["type"] not in ("person", "bool", "stage", "formula")}
-    flat = lambda d, v: {m.phone_key(x) if d["type"] == "phone" else str(x).strip().casefold() for x in m.as_list(v)}
-    has = lambda x: {f: flat(d, c.recs[x]["f"].get(f)) for f, d in fs.items() if c.recs[x]["f"].get(f) not in (None, "", [])}
-    a, b = has(i), has(j)
-    if min(len(a), len(b)) > 1 or any(a[f] != b[f] for f in a if f in b):
-        return False
-    others = [x for x in c.titles.get((o, m.norm_title(c.title(i))), []) if x in c.recs and not c.recs[x]["deleted"]]
-    return sum(len(has(x)) > 1 for x in others) < 2
+        return None
+    a, b, fs = pinned(c, m, o, i), pinned(c, m, o, j), c.objects[o]["fields"]
+    loose = lambda f: fs[f]["type"] == "phone" or fs[f]["type"] in ("text", "choice") and m.PLACE.search(f)  # "NY" is "New York"
+    if min(len(a), len(b)) > 1 or c.elsewhere(o, c.recs[i]["f"], c.recs[j]["f"]) or any(not a[f] & b[f] for f in a if f in b and not loose(f)):
+        return None
+    named = [x for x in c.titles.get((o, m.norm_title(c.title(i))), []) if x in c.recs and not c.recs[x]["deleted"]]
+    if sum(len(pinned(c, m, o, x)) > 1 for x in named) > 1:
+        return None
+    out = ["only the name speaks for one"] * (max(len(a), len(b)) < 2 and not any(a[f] & b[f] for f in a if f in b)) + ["%d records have this name" % len(named)] * (len(named) > 2)
+    for f, d in fs.items():
+        x, y = (c.recs[z]["f"].get(f) for z in (i, j))
+        if f not in a and f not in b and f != c.objects[o]["title"] and d["type"] != "formula" and x not in (None, "", [], 0, False) and y not in (None, "", [], 0, False) and x != y:
+            out.append("%s '%s', not '%s'" % (f, c.show(d, x)[:40], c.show(d, y)[:40]))
+    return out
 
 
 def weigh(c, m, o, mode, given, ext):
@@ -918,16 +933,17 @@ def tell(a, c, m, o, folds, again, apart):
     stem = os.path.join(c.root, "out", "import-%s-" % re.sub(r"[^\w.-]+", "-", os.path.splitext(os.path.basename(a.file))[0]))
     out, todo = stem + "matched.csv", {LIKELY: stem + "merge.json", BARE: stem + "merge-nearly-empty.json"}
     likely = [x for x in apart if x[3]]
-    empty = [(*x[:-1], [(*d[:3], BARE) for d in x[-1]]) for x in apart if not x[3] and bare(c, m, o, x[1], x[2])]
+    look = {x[1]: bare(c, m, o, x[1], x[2]) for x in apart if not x[3]}
+    empty = [(*x[:-1], [(*d[:3], BARE) for d in x[-1]]) for x in apart if look.get(x[1]) is not None]
     maybe = [x for x in apart if not x[3] and x[1] not in {y[1] for y in empty}]
     for what, some in ((LIKELY, likely), (BARE, empty), (None, maybe)):
         if some:
             by = " or ".join(dict.fromkeys(f for x in some for f in x[5]))
             print({LIKELY: "%d rows are probably the same as an earlier row: the same name and place, another %s. Each has its own record until someone says so:",
-                   BARE: "%d rows share a name with an earlier row, and one of the two is nearly empty: nothing but the %s tells them apart. Each has its own record until someone says so:",
+                   BARE: "%d rows share a name with an earlier row, and one of the two is nearly empty: another %s, and no place, phone, email or web address that disagrees. Each has its own record until someone says so:",
                    None: "%d rows share a name with an earlier row but not its %s, so they may be two. Each has its own record:"}[what] % (len(some), by))
             for line, i, _, _, at, _, name, diff in some[:20]:
-                print("  line %d '%s' [%s], %s: %s" % (line, name[:60], i, "line %d" % at if at else "one already here", "; ".join("%s '%s', not '%s'" % (f, mine[:60], other[:60]) for f, mine, other, _ in diff)))
+                print("  line %d '%s' [%s], %s: %s" % (line, name[:60], i, "line %d" % at if at else "one already here", "; ".join("%s '%s', not '%s'" % (f, mine[:60], other[:60]) for f, mine, other, _ in diff) + ("  LOOK: " + "; ".join(look[i]) if what is BARE and look[i] else "")))
             if len(some) > 20:
                 print("  and %d more" % (len(some) - 20))
         if what and some and a.dry_run:
