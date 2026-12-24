@@ -63,7 +63,12 @@ is more complete.
 6. **Import**, one object at a time. A matching email, domain or other unique value fills only the empty fields
    (`--on-match update` overwrites instead). One `undo` reverses a whole import.
    With no last-contact date in the file, "gone quiet" counts from when the record began. Tell them.
-7. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline --days 3650`,
+7. **Say what was merged.** Rows that match an earlier row, or a record already here, go into it. The import names them, says what they matched on,
+   and shows each detail that was filled in, left out or replaced, with the full list in `out/import-<file>-matched.csv`. The dry run shows the same, so read it then.
+   Tell the user how many, and go through the ones with a different phone, owner or name. A detail worth keeping: `set` it or `log` it as a note.
+   Branches that share one web domain may really be separate companies: add those by hand with the domain left off, and put the row's own details on them.
+   Check what was filled in on the first one too, since it may belong to the branch. Never call the import complete without this.
+8. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline --days 3650`,
    and show both side by side. Then run `check`: imports bring in duplicates. Offer to merge
    the certain ones.
 

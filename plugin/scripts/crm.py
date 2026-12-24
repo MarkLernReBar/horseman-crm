@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.11.0"
+VERSION = "0.11.1"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -1304,8 +1304,13 @@ class Crm:
             flat, finish = self.clean(o, vals, op.get("create_links"), src)
             hits = [(i, x.split(":")[0] + " id", x) for x in ext for i in self.exts.get((o, x), [])] or self._uniq_hits(o, flat)
             ids = list(dict.fromkeys(h[0] for h in hits))
+            mode = op.get("on_match", "error")
+            if not ids and op.get("_past") and src and mode != "error" and flat.get(ob["title"]) and not force and not ob.get("allow_same_name"):
+                # the same name earlier in the same file: the same record, so it is filled in like any other match
+                ids = [i for i in self.titles.get((o, norm_title(flat[ob["title"]])), []) if self.recs[i]["src"] == src and not self.apart(o, flat, self.recs[i]["f"])][:1]
+                hits = [(i, ob["title"], None) for i in ids]
+            self.met = (ids[0], list(dict.fromkeys(h[1] for h in hits)), dict(self.recs[ids[0]]["f"]), flat) if len(ids) == 1 else None
             if ids:
-                mode = op.get("on_match", "error")
                 if len(ids) == 1 and mode == "skip":
                     return ids[0], "exists"
                 if len(ids) == 1 and mode in ("update", "fill"):
@@ -1326,8 +1331,6 @@ class Crm:
                 dup = []
                 for i in self.titles.get((o, norm_title(t)), []):
                     if not self.apart(o, flat, self.recs[i]["f"]):
-                        if op.get("_past") and src and self.recs[i]["src"] == src and op.get("on_match") != "error":
-                            return i, "exists"  # the same file again
                         dup.append(i)
                 if dup:
                     raise Blocked("possible duplicate of:\n  %s\nUpdate that record, or force it if this really is a different %s." % (
@@ -2758,7 +2761,7 @@ def cmd_purge(a, c):
     scrub(c.root, gone)
     c.emit("purge", ids=sorted(gone))
     c.commit()
-    print("erased from this folder. Old backups, synced copies and git history may still hold it.")
+    print("erased from this folder. Views and import lists in its out folder, old backups, synced copies and git history may still hold it.")
 
 
 def main(argv=None):
