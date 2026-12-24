@@ -27,6 +27,35 @@ class Checked(Base):
         self.imp("deal", "Name,Amount\nA,12.500\nB,9.50\nC,0.125\n", m)
         self.assertEqual(self.rows("SELECT sum(amount) n FROM deal"), [{"n": 22.125}])
 
+        # the others in the column say which mark is which
+        out = self.imp("deal", 'Name,Amount\nD,12.500\nE,"1.250,00"\n', m)
+        self.assertIn("'12.500' is read as 12500 (1 like it)", out)
+        self.imp("deal", 'Name,Amount\nF,12.500\nG,"$1,200"\n', m)
+        self.assertEqual(self.rows("SELECT name, amount FROM deal WHERE name > 'C' ORDER BY 1"), [{"name": "D", "amount": 12500}, {"name": "E", "amount": 1250}, {"name": "F", "amount": 12.5}, {"name": "G", "amount": 1200}])
+        self.imp("deal", 'Name,Amount\nH,12.500\nI,"1.250,00"\nJ,"$1,200"\n', m, code=2)  # they contradict each other
+
+    def test_a_nearly_empty_twin_is_offered(self):
+        self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(phone={"type": "phone"}, city={"type": "text"}, state={"type": "text"}))
+        m = {"Id": "@id:hubspot", "Name": "name", "Web": "domain", "Phone": "phone", "City": "city", "State": "state"}
+        out = self.imp("company", "Id,Name,Web,Phone,City,State\n1,Oak,oak.example,212-555-0101,Troy,NY\n2,Oak,,,,\n3,Elm,,,,\n4,Elm,elm.example,,Rome,NY\n"
+                       "5,Ash,ash.example,212-555-0103,Troy,NY\n6,Ash,,212-555-0199,Utica,NY\n7,Ash,,,,\n8,Fir,,212-555-0104,,\n9,Fir,fir.example,212-555-0105,Troy,NY\n", m)
+        self.assertIn("2 rows share a name with an earlier row, and one of the two is nearly empty", out)
+        # Ash 7 could be either of two, and the numbers of Fir disagree
+        near, two = out.split("nearly empty:")[1].split("so they may be two")
+        self.assertEqual([x in near for x in ("line 3 'Oak'", "line 5 'Elm'", "'Ash'", "'Fir'")], [True, True, False, False])
+        self.assertEqual([x in two for x in ("line 7 'Ash'", "line 8 'Ash'", "line 10 'Fir'")], [True] * 3)
+        self.ok("batch", self.d + "/out/import-x-merge-nearly-empty.json")
+        self.assertEqual(self.rows("SELECT name, domain, city FROM company WHERE name IN ('Oak', 'Elm') ORDER BY 1"),
+                         [{"name": "Elm", "domain": "elm.example", "city": "Rome"}, {"name": "Oak", "domain": "oak.example", "city": "Troy"}])
+        self.ok("undo")
+        self.assertEqual(self.rows("SELECT count(*) n FROM company"), [{"n": 9}])
+
+    def test_a_number_an_older_version_ran_together(self):
+        self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(phone={"type": "phone"}))
+        self.ok("add", "company", "name=Oak", "phone=21255501011", "domain=oak.example"), self.ok("add", "company", "name=Elm", "phone=2125550102", "domain=elm.example")
+        out = self.imp("company", "Name,Web,Phone\nOak,oak.example,212-555-0101 press 1\nElm,elm.example,212-555-0102 press 2\n", {"Name": "name", "Web": "domain", "Phone": "phone"}, "--keep-going")
+        self.assertRegex(out, r"(?s)1 phone numbers in the CRM have something else.*'Oak' .*21255501011; line 2 says '212-555-0101 press 1'")
+
     def test_addresses_in_a_note_stay(self):
         with open(os.path.join(self.tmp, "x.csv"), "wb") as f:  # the same line ends on every system
             f.write(b'Name,Notes\nA,"From: Al <a.smith@x.com>\nSee <https://x.com/7>"\nB,<p>Hi <b>Jo</b><br>bye</p>\n')

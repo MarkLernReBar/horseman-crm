@@ -142,12 +142,19 @@ def swallowed(heads, rows):
 
 
 def thousands(mp, rows, path):
-    """An amount like "12.500" where nothing in its column says whether the point parts thousands or cents: (line, column, cell, how many)"""
+    """An amount like "12.500" where nothing in its column says whether the point parts thousands or cents: (line, column, cell, how many).
+    Where the others in the column write 1.250,00 the point parts thousands, and is taken out; what was read so is said."""
     for h, t in mp if not path.lower().endswith(".xlsx") else ():
         if t.get("d", {}).get("type") == "money":
-            odd = [(n, r[h]) for n, r in rows if re.match(r"^\D*[1-9]\d{0,2}\.\d{3}\D*$", r.get(h) or "")]
-            if odd and not any(re.search(r"\d\.(\d{1,2}|\d{4,})\D*$", r.get(h) or "") for _, r in rows):
-                return odd[0][0], h, odd[0][1], len(odd)
+            odd = [(n, r) for n, r in rows if re.match(r"^\D*[1-9]\d{0,2}\.\d{3}\D*$", r.get(h) or "")]
+            says = lambda x: any(re.search(x + r"\D*$", r.get(h) or "") for _, r in rows)
+            point, comma = says(r"\d\.(\d{1,2}|\d{4,})") or says(r"\d,\d{3}(\.\d+)?"), says(r"\d,\d{1,2}")
+            if odd and comma and not point:
+                print("'%s': the point parts thousands there, as in the other amounts: '%s' is read as %s (%d like it)" % (h, odd[0][1][h], odd[0][1][h].replace(".", ""), len(odd)))
+                for _, r in odd:
+                    r[h] = r[h].replace(".", "")
+            elif odd and comma or odd and not point:
+                return odd[0][0], h, odd[0][1][h], len(odd)
 
 
 def read_table(path, sheet, Err):
@@ -600,7 +607,7 @@ def cmd_import(a, c, m):
     size = sum(len(t["events"]) for t in c.txs.values()) + len(rows)
     if size > m.FULL and not a.force and not a.dry_run and not os.path.isfile(os.path.join(c.root, ".db.json")):
         raise m.Blocked("that would make {:,} entries, too many to work well from files. Set up a database first (the grow skill; Supabase is the easy one), bring in less, or add --force.".format(size))
-    n, bad, src, unread, noname = Counter(), [], "import:" + os.path.basename(a.file), Counter(), 0
+    wrong, n, bad, src, unread, noname = [], Counter(), [], "import:" + os.path.basename(a.file), Counter(), 0
     t_f = c.objects[o]["title"] if o not in HISTORY else None
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
@@ -662,6 +669,7 @@ def cmd_import(a, c, m):
                 n[_history(c, m, o, vals, ext, src, seen, line, part, odd)] += 1
                 continue
             said.append(told)
+            glued = []
             if a.keep_going:  # what can't be read goes into a note, so the record still comes in and nothing is lost
                 for f, d in c.objects[o]["fields"].items():
                     if f in vals and d["type"] not in ("link", "formula") and f != t_f:
@@ -673,6 +681,7 @@ def cmd_import(a, c, m):
                             except ValueError:
                                 lost.append("%s: %s" % (f, x))
                                 unread[f] += 1
+                                glued += [(f, x)] * (d["type"] == "phone")
                         vals[f] = ok if d.get("many") else (ok or [None])[0]
                     elif f in vals and d["type"] == "link" and not a.create_links:
                         ok = [x for x in m.as_list(vals[f]) if len(c.lookup(x, d["to"])) == 1]
@@ -702,6 +711,9 @@ def cmd_import(a, c, m):
                               "force": a.force, "create_links": a.create_links, "_past": True, "ext": ext}], quiet=True)[0]
             n[what] += 1
             told[3] = i
+            for f, x in glued:  # an older version read "212-555-0101 press 1" as one long number
+                hold = [y for y in m.as_list(c.recs[i]["f"].get(f)) if m.phone_key(y) == m.phone_key(x)]
+                wrong += [(line, i, f, y, x) for y in hold]
             if what == "added":
                 if ob.get("allow_same_name") and not ext and twin(c, m, o, i, set(vals) - {sf}, src):
                     twins.append((line, vals.get(vf)))
@@ -755,6 +767,12 @@ def cmd_import(a, c, m):
         print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
         if twins:
             print("%d of them are here already, by name and details, with no id to tell them apart: they count twice%s" % (len(twins), "" if len(twins) * 2 < n["added"] or a.force else ", so the import itself will ask for --force"))
+        if wrong:
+            print("%d phone numbers in the CRM have something else run into them, from an import by an older version. Set them right:" % len(wrong))
+            for line, i, f, y, x in wrong[:20]:
+                print("  '%s' [%s] %s is %s; line %d says '%s'" % (c.title(i)[:60], i, f, y, line, x[:60]))
+            if len(wrong) > 20:
+                print("  and %d more" % (len(wrong) - 20))
         if folds or apart or any(x[-1] for x in again):
             tell(a, c, m, o, folds, again, apart)
         left = Counter({h: sum(1 for _, r in rows if r[h]) for h in heads if h not in mp0})
@@ -849,7 +867,22 @@ def proof(a, c, m, o, said, vf):
         print("They differ by the rows above: those that went into another record, were not imported, or met a record that says something else.")
 
 
-LIKELY = "probably the same"
+LIKELY, BARE = "probably the same", "one of the two is nearly empty"
+
+
+def bare(c, m, o, i, j):
+    """Two records of one name where one says next to nothing and nothing in it speaks against the other, and there is no third it could belong to."""
+    ob = c.objects[o]
+    if c.stage_of.get(o):
+        return False
+    fs = {f: d for f, d in ob["fields"].items() if f != ob["title"] and d["type"] not in ("person", "bool", "stage", "formula")}
+    flat = lambda d, v: {m.phone_key(x) if d["type"] == "phone" else str(x).strip().casefold() for x in m.as_list(v)}
+    has = lambda x: {f: flat(d, c.recs[x]["f"].get(f)) for f, d in fs.items() if c.recs[x]["f"].get(f) not in (None, "", [])}
+    a, b = has(i), has(j)
+    if min(len(a), len(b)) > 1 or any(a[f] != b[f] for f in a if f in b):
+        return False
+    others = [x for x in c.titles.get((o, m.norm_title(c.title(i))), []) if x in c.recs and not c.recs[x]["deleted"]]
+    return sum(len(has(x)) > 1 for x in others) < 2
 
 
 def weigh(c, m, o, mode, given, ext):
@@ -883,28 +916,31 @@ def tell(a, c, m, o, folds, again, apart):
     new = ("filled in", "added", "also kept")
     lost = lambda x: [d for d in x[-1] if d[3] not in new and d[0] != "began"]  # two entries for one company never began on the same day
     stem = os.path.join(c.root, "out", "import-%s-" % re.sub(r"[^\w.-]+", "-", os.path.splitext(os.path.basename(a.file))[0]))
-    out, todo = stem + "matched.csv", stem + "merge.json"
-    likely, maybe = [x for x in apart if x[3]], [x for x in apart if not x[3]]
-    for some in (likely, maybe):
+    out, todo = stem + "matched.csv", {LIKELY: stem + "merge.json", BARE: stem + "merge-nearly-empty.json"}
+    likely = [x for x in apart if x[3]]
+    empty = [(*x[:-1], [(*d[:3], BARE) for d in x[-1]]) for x in apart if not x[3] and bare(c, m, o, x[1], x[2])]
+    maybe = [x for x in apart if not x[3] and x[1] not in {y[1] for y in empty}]
+    for what, some in ((LIKELY, likely), (BARE, empty), (None, maybe)):
         if some:
             by = " or ".join(dict.fromkeys(f for x in some for f in x[5]))
-            print("%d rows are probably the same as an earlier row: the same name and place, another %s. Each has its own record until someone says so:" % (len(some), by) if some is likely else
-                  "%d rows share a name with an earlier row but not its %s, so they may be two. Each has its own record:" % (len(some), by))
+            print({LIKELY: "%d rows are probably the same as an earlier row: the same name and place, another %s. Each has its own record until someone says so:",
+                   BARE: "%d rows share a name with an earlier row, and one of the two is nearly empty: nothing but the %s tells them apart. Each has its own record until someone says so:",
+                   None: "%d rows share a name with an earlier row but not its %s, so they may be two. Each has its own record:"}[what] % (len(some), by))
             for line, i, _, _, at, _, name, diff in some[:20]:
                 print("  line %d '%s' [%s], %s: %s" % (line, name[:60], i, "line %d" % at if at else "one already here", "; ".join("%s '%s', not '%s'" % (f, mine[:60], other[:60]) for f, mine, other, _ in diff)))
             if len(some) > 20:
                 print("  and %d more" % (len(some) - 20))
-        if some is likely and some and a.dry_run:
+        if what and some and a.dry_run:
             print("  the import itself writes a file that merges them, for after a yes")
-        elif some is likely and some:
+        elif what and some:
             ops = [{"do": "merge", "keep": j, "drop": i, "note": True, "source": "import:%s line %d into %s" % (os.path.basename(a.file), line, at or "one already here")} for line, i, j, _, at, *_ in some]
             try:
-                os.makedirs(os.path.dirname(todo), exist_ok=True)
-                with open(todo, "w", encoding="utf-8") as f:
+                os.makedirs(os.path.dirname(todo[what]), exist_ok=True)
+                with open(todo[what], "w", encoding="utf-8") as f:
                     f.write("[\n%s\n]\n" % ",\n".join(json.dumps(x, ensure_ascii=False) for x in ops))
-                print("  after a yes, this merges them (take out the lines that are two): crm.py batch \"%s\"" % todo)
+                print("  after a yes, this merges them (take out the lines that are two): crm.py batch \"%s\"" % todo[what])
             except OSError as x:
-                print("  the list that merges them could not be written to %s (%s)" % (todo, x.strerror or x))
+                print("  the list that merges them could not be written to %s (%s)" % (todo[what], x.strerror or x))
     if folds:
         print("%d rows went into a record that an earlier row of this file had already made or matched; %d of them said something different" % (len(folds), sum(1 for x in folds if lost(x))))
     old = [x for x in again if lost(x)]
@@ -916,7 +952,7 @@ def tell(a, c, m, o, folds, again, apart):
     moved = sum(1 for x in folds + again for d in x[-1] if d[0] == "began" and d[3] == "replaced")
     if moved:
         print("%d rows began earlier than the record they went into, so it now begins when they did" % moved)
-    rows = [(line, i, *x) for line, i, _, _, *x in likely] + sorted([(line, i, *x) for line, i, _, _, *x in maybe] + folds + [x for x in again if x[-1]], key=lambda x: x[0])
+    rows = [(line, i, *x) for line, i, _, _, *x in likely + empty] + sorted([(line, i, *x) for line, i, _, _, *x in maybe] + folds + [x for x in again if x[-1]], key=lambda x: x[0])
     first = sorted(folds, key=lambda x: not lost(x)) + old
     for line, i, at, by, name, diff in first[:20]:
         print("  line %d '%s' -> '%s'%s, same %s%s" % (line, name[:60], c.title(i)[:60], " (line %d)" % at if at else "", " and ".join(by), "" if diff else ": nothing different"))

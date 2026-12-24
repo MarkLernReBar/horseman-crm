@@ -47,7 +47,7 @@ Only `name` is required. Leave a field out when it isn't known. Never send null 
 | `facts` | Short text by name: `problem`, `approver`, `scope`, anything the sender knows |
 | `because` | Why a field has the value it has: `text` (the exact words), `who`, `source`. By field name; a fact is `facts.approver` |
 | `log` | What happened: `id`, `kind` (`call`, `email`, `meeting`, `note`), `at` (with offset or Z; noon where the sender is, when only the day is known), `text`. Any other kind is sent as `meeting` or `note`, with its own name in front of the text |
-| `tasks` | What was promised: `id`, `title`, `due`, `owner`, `done` (a date) |
+| `tasks` | What was promised: `id`, `title`, `due`, `owner`, `done` (a date). One that came from another system goes back with its `done` for 30 days after it was finished, so that it is ticked off there too |
 
 Every `log` and `tasks` entry has an `id` that never changes, as `system:id`. Use the id of the system it was born in (`fathom:8841`), so that everyone knows it is the same call,
 and pass on an id you were given. One call about two deals stands under both, with the same `id`: a reader keeps it once and ties it to both.
