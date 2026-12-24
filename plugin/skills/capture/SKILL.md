@@ -39,7 +39,7 @@ None connected? Say which ones could be, once.
 
 1. **Window.** `run` says from when to read each source, a day of overlap included. Say which. When all of a source is in, every page of it, `run step mail` (or `calls`, `calendar`) moves it on; not before, and not after an error. To fill a new CRM from a year of mail, use horseman-crm:start.
    `run new gmail:<id> recorder:<id> ...` says which are `new`. Leave `filed`, `removed` and `dropped` alone. `asked` waits for an answer.
-   At the end, `run drop <ids>` for everything you read and won't file: what you dropped, the earlier messages of a thread you logged, a suspicious mail once it is in the report. Tomorrow reads part of today again, and must not raise them twice.
+   At the end, `run drop <ids>` for everything you read and won't file: what you dropped, the earlier messages of a thread you logged, a suspicious mail once it is in the report. Not a meeting still to come. Tomorrow reads part of today again, and must not raise them twice.
 2. **Collect** from what is connected: recorded calls (above) first, then sent and received mail, finished calendar events,
    chat channels the user names. Something isn't connected? Carry on and say so once.
    One meeting counts once: a calendar event with a recording is logged as the call only. If a recording may still come, leave the event for the next day.

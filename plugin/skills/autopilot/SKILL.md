@@ -31,7 +31,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder.
 ## The daily run
 
 `crm.py run` is this run's memory. It lives in the log, so it is there after a crash and on every computer. Stop where a step says stop, and report that. A failure elsewhere doesn't stop the rest:
-`run step mail --failed "why"`, and next time mail is read from the same place. After each step that worked: `run step <name>`.
+`run step mail --failed "why"`, and next time mail is read from the same place. After each step that worked: `run step <name>`. On a team every `run` needs `--as <person>`.
 
 1. Get the latest: page (`${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md`), database (`${CLAUDE_PLUGIN_ROOT}/skills/grow/SKILL.md`), or git: commit what an earlier run left behind, then pull.
    Then `run start` and do what it prints. It says how far to read back in each source, what a broken run had done, and which questions are open. It stops you when another run has the CRM or the log is damaged: then change nothing.
@@ -42,7 +42,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder.
 5. Prepare the coming calls (`${CLAUDE_PLUGIN_ROOT}/skills/brief/SKILL.md`, "Before a call").
    `run` lists the stages that moved since the last run. Where one meets a play's "use when", `run play <name> <record>`: it refuses a second time. Then follow the play up to the point where it needs a yes, with `source` `play:<name>`.
 6. Render the views that have a `published` link, and update them there.
-7. Leave drafts, never sent, for up to five follow-ups that are due and obvious, in the user's drafts folder. Skip any thread that already has a draft. Needs a file you don't have? Say so at the top of the draft, in brackets.
+7. Leave drafts, never sent, for up to five follow-ups that are due and obvious, in the user's drafts folder. Skip any thread that already has a draft; if news has made that draft wrong, say so at the top of the report. Needs a file you don't have? Say so at the top of the draft, in brackets.
    Write each from what was last said, with one clear ask.
 8. `run end` prints what this run really changed, what failed, what to look at, the questions due today and how to undo. Write the report from that and `brief` (`${CLAUDE_PLUGIN_ROOT}/skills/brief/SKILL.md`), not from memory:
    the brief, the questions with their numbers, then one line on what was done. A call you couldn't file still has its promises: name them with its question. Put the words behind each change to a stage, amount or date.
