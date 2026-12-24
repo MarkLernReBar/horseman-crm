@@ -277,7 +277,7 @@ class Schema(Base):
             self.assertEqual(crm.validate_schema(s), [], f)
 
 
-class Import(Base):
+class ImportBasics(Base):
     def write(self, name, text):
         p = os.path.join(self.tmp, name)
         save(p, text)
@@ -310,6 +310,55 @@ class Import(Base):
         out = self.ok("import", "contact", f, "--map", m)
         self.assertIn("0 added, 0 updated, 2 already there", out)
         self.assertEqual(self.rows("SELECT name, role FROM contact WHERE name LIKE 'Al%'")[0], {"name": "Al Ng", "role": "Founder"})
+
+    def test_import_says_what_it_merged(self):
+        f = self.write("Our companies.csv", "Company,Domain,Size,Fit\nPell,pell.com,5,strong\nPell West,www.pell.com/west,9,strong\nPELL,pell.com,5,\nOak,,,poor\nOak,oak.com,7,possible\n")
+        m = self.write("m.json", json.dumps({"Company": "name", "Domain": "domain", "Size": "size", "Fit": "fit"}))
+        for more in (["--dry-run"], []):
+            out = self.ok("import", "company", f, "--map", m, *more)
+            self.assertIn("5 rows: 2 added, 1 updated, 2 already there, 0 not imported", out)
+            self.assertIn("3 rows went into a record that an earlier row", out)
+            self.assertIn("2 of them said something different", out)
+            self.assertIn("line 3 'Pell West' -> 'Pell' (line 2), same domain\n      name: 'Pell West' left out, kept 'Pell'\n      size: '9' left out, kept '5'", out)
+            self.assertIn("line 4 'PELL' -> 'Pell' (line 2), same domain: nothing different", out)
+        # the same name is filled in like any other match, not dropped
+        self.assertEqual(self.rows("SELECT domain, size, fit FROM company WHERE name='Oak'"), [{"domain": "oak.com", "size": 7, "fit": "poor"}])
+        with open(self.d + "/out/import-Our-companies-matched.csv", encoding="utf-8-sig", newline="") as h:
+            r = list(csv.DictReader(h))
+        self.assertEqual([(x["line"], x["field"], x["what happened"], x["in the record"], x["the other value"]) for x in r],
+                         [("3", "name", "left out", "Pell", "Pell West"), ("3", "size", "left out", "5", "9"), ("4", "", "nothing different", "", ""),
+                          ("6", "domain", "filled in", "oak.com", ""), ("6", "size", "filled in", "7", ""), ("6", "fit", "left out", "poor", "possible")])
+
+    def test_import_says_what_differs_from_the_crm(self):
+        self.ok("add", "contact", "name=Al", "email=a@x.com", "role=CEO")
+        f = self.write("c.csv", "Name,Email,Role\nAl,a@x.com; al@y.com,CTO\n")
+        m = self.write("m.json", json.dumps({"Name": "name", "Email": "email", "Role": "role"}))
+        out = self.ok("import", "contact", f, "--map", m, "--dry-run")
+        self.assertIn("1 rows matched a record that was already in the CRM and said something different", out)
+        self.assertIn("email: 'al@y.com' left out, kept 'a@x.com'", out)
+        self.assertIn("role: 'CTO' left out, kept 'CEO'", out)
+        self.assertIn("role: now 'CTO', was 'CEO'", self.ok("import", "contact", f, "--map", m, "--on-match", "update"))
+        self.assertNotIn("matched a record", self.ok("import", "contact", f, "--map", m))  # nothing differs any more
+
+    def test_import_keeps_what_a_merged_row_could_not_say(self):
+        f = self.write("c.csv", "Company,Domain,Size\nPell,pell.com,5\nPell,pell.com,lots\n")
+        m = self.write("m.json", json.dumps({"Company": "name", "Domain": "domain", "Size": "size"}))
+        for _ in range(2):
+            self.ok("import", "company", f, "--map", m, "--keep-going")
+            self.assertEqual([x["text"] for x in self.rows("SELECT text FROM activities")], ["Could not be read when this was imported. size: lots"])
+
+    def test_import_goes_on_when_its_list_cannot_be_written(self):
+        save(self.d + "/out", "in the way")
+        f = self.write("c.csv", "Company,Domain\nPell,pell.com\nPell West,pell.com\n")
+        out = self.ok("import", "company", f, "--map", self.write("m.json", json.dumps({"Company": "name", "Domain": "domain"})))
+        self.assertIn("could not be written", out)
+        self.assertEqual(len(self.rows("SELECT 1 FROM company")), 1)
+
+    def test_import_says_which_links_it_left_out(self):
+        self.ok("add", "company", "name=Pell")
+        f = self.write("n.csv", "On,Text\nPell; Gone Co,Called them\n")
+        out = self.ok("import", "activities", f, "--map", self.write("m.json", json.dumps({"On": "on", "Text": "text"})))
+        self.assertIn("1 activities are linked to only some of the records they were about; the rest aren't here, first is line 2: Gone Co", out)
 
 
 class Team(Base):

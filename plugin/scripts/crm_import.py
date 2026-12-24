@@ -484,8 +484,9 @@ def cmd_import(a, c, m):
     t_f = c.objects[o]["title"] if o not in HISTORY else None
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
+    came, folds, again, part = {}, [], [], []  # the line that made or first met each record; rows that went into one; links left out
     seen = {x["src"] for x in list(c.tasks.values()) + list(c.acts.values()) if not x["deleted"]} if o in HISTORY else set()
-    noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if any(t["field"] in ("@note", "@last") for _, t in mp) else set()
+    noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if a.keep_going or any(t["field"] in ("@note", "@last") for _, t in mp) else set()
     if o == "activities":
         for x in c.acts.values():
             if not x["deleted"] and x["src"] == src:
@@ -521,7 +522,7 @@ def cmd_import(a, c, m):
                 vals[f] = vs[0]
         try:
             if o in HISTORY:
-                n[_history(c, m, o, vals, ext, src, seen)] += 1
+                n[_history(c, m, o, vals, ext, src, seen, line, part)] += 1
                 continue
             if a.keep_going:  # what can't be read goes into a note, so the record still comes in and nothing is lost
                 for f, d in c.objects[o]["fields"].items():
@@ -547,6 +548,9 @@ def cmd_import(a, c, m):
             i, what = c.run([{"do": "add", "object": o, "set": vals, "source": src, "at": at, "on_match": a.on_match,
                               "force": a.force, "create_links": a.create_links, "_past": True, "ext": ext}], quiet=True)[0]
             n[what] += 1
+            if what != "added":
+                (folds if i in came else again).append((line, i, came.get(i)) + weigh(c, m, o, a.on_match, set(vals)))
+            came.setdefault(i, line)
             kinds = c.schema.get("activity_kinds") or ["note"]
             if last and (i, "Last in touch, says the old system.") not in noted:
                 noted.add((i, "Last in touch, says the old system."))
@@ -557,14 +561,20 @@ def cmd_import(a, c, m):
                     noted.add((i, x))
                     n["notes"] += 1
                     c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": at, "_past": True, "force": True, "text": x}], quiet=True)
-            if lost and what == "added":
+            text = "Could not be read when this was imported. " + "; ".join(lost)
+            if lost and (i, text) not in noted:
+                noted.add((i, text))
                 c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": at, "_past": True, "force": True,
-                        "text": "Could not be read when this was imported. " + "; ".join(lost)}], quiet=True)
+                        "text": text}], quiet=True)
         except Err as x:
             bad.append((line, str(x)))
     made = [x for x in c.notes if x.startswith("created ")]
     miss = [x for x in c.notes if " is missing " in x]
     print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
+    if folds or any(x[-1] for x in again):
+        tell(a, c, m, o, folds, again)
+    if part:
+        print("%d %s are linked to only some of the records they were about; the rest aren't here, first is line %d: %s" % (len(part), o, part[0][0], part[0][1]))
     if n["skipped"]:
         print("%d left out by @skip" % n["skipped"])
     if n["notes"]:
@@ -587,12 +597,61 @@ def cmd_import(a, c, m):
     elif bad and o not in HISTORY and not a.keep_going:
         print("--keep-going brings those in too, with what can't be read kept as a note on the record")
     if a.dry_run:
-        return print("dry run: nothing written")
+        return print("dry run: nothing imported")
     tx = c.commit()
     print("saved %s (one undo reverses the whole import)" % tx if tx else "nothing to save")
 
 
-def _history(c, m, o, vals, ext, src, seen):
+def weigh(c, m, o, mode, given):
+    """A row that met a record already here: what they matched on, the row's own name, and each detail where the two were not the same."""
+    _, by, old, new = c.met
+    fs, out = c.objects[o]["fields"], []
+    flat = lambda v: re.sub(r"\s+", " ", v).strip().casefold() if isinstance(v, str) else v
+    show = lambda d, v: "; ".join(x[2] if isinstance(x, tuple) else c.show(d, x) for x in m.as_list(v))
+    given = {c.field(o, f)[0] for f in given}
+    for f, v in new.items():
+        if f not in given or v in (None, "", []):
+            continue
+        d, had = fs[f], old.get(f)
+        was, now = {flat(x) for x in m.as_list(had)}, {flat(x) for x in m.as_list(v)}
+        if had in (None, "", []):
+            out.append((f, "", show(d, v), "left out" if mode == "skip" else "filled in"))
+        elif mode == "update" and was - now:
+            out.append((f, show(d, v), show(d, had), "replaced"))
+        elif mode != "update" and now - was:
+            out.append((f, show(d, had), show(d, [x for x in m.as_list(v) if flat(x) not in was]), "left out"))
+    return by, show(fs[c.objects[o]["title"]], new.get(c.objects[o]["title"])), out
+
+
+def tell(a, c, m, o, folds, again):
+    """Say which rows went into another record and what differed. All of it goes into a file; the worst of it is shown here."""
+    lost = lambda x: [d for d in x[-1] if d[3] != "filled in"]
+    if folds:
+        print("%d rows went into a record that an earlier row of this file had already made or matched; %d of them said something different" % (len(folds), sum(1 for x in folds if lost(x))))
+    old = [x for x in again if lost(x)]
+    if old:
+        print("%d rows matched a record that was already in the CRM and said something different" % len(old))
+    rows = sorted(folds + [x for x in again if x[-1]], key=lambda x: x[0])
+    first = sorted(folds, key=lambda x: not lost(x)) + old
+    for line, i, at, by, name, diff in first[:20]:
+        print("  line %d '%s' -> '%s'%s, same %s%s" % (line, name[:60], c.title(i)[:60], " (line %d)" % at if at else "", " and ".join(by), "" if diff else ": nothing different"))
+        for f, kept, other, what in diff:
+            print("      %s: %s" % (f, "'%s' filled in" % other[:80] if what == "filled in" else "'%s' left out" % other[:80] + (", kept '%s'" % kept[:80] if kept else "") if what == "left out" else "now '%s', was '%s'" % (kept[:80], other[:80])))
+    out = os.path.join(c.root, "out", "import-%s-matched.csv" % re.sub(r"[^\w.-]+", "-", os.path.splitext(os.path.basename(a.file))[0]))
+    try:
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["line", "row", "went into", "record id", "first seen on line", "matched on", "field", "what happened", "in the record", "the other value"])
+            for line, i, at, by, name, diff in rows:
+                for d in diff or [("", "", "", "nothing different")]:
+                    w.writerow([m.csv_safe(str(x)) for x in (line, name, c.title(i), i, at or "", ", ".join(by), d[0], d[3], d[2] if d[3] == "filled in" else d[1], "" if d[3] == "filled in" else d[2])])
+    except OSError as x:  # open in Excel, or a full disk: the import itself is not held up by its list
+        return print("  the full list could not be written to %s (%s)%s" % (out, x.strerror or x, "; %d more are not shown here" % (len(first) - 20) if len(first) > 20 else ""))
+    print("%severy one of them, with both values: %s" % ("  and %d more. " % (len(first) - 20) if len(first) > 20 else "", out))
+
+
+def _history(c, m, o, vals, ext, src, seen, line, part):
     """A past call, email or note, or a task."""
     on, lost = [], []
     for x, ob in vals.get("on", []):
@@ -601,6 +660,8 @@ def _history(c, m, o, vals, ext, src, seen):
     on = list(dict.fromkeys(on))
     if vals.get("on") and not on:
         raise m.CrmError("none of the records it is about are here, e.g. '%s'" % lost[0])
+    if lost:
+        part.append((line, lost[0]))
     src = ext[0] if ext else src
     if o == "tasks":
         if ext and src in seen:
