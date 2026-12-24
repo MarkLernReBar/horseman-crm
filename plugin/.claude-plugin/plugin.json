@@ -1,8 +1,8 @@
 {
   "name": "horseman-crm",
   "displayName": "Horseman CRM",
-  "version": "0.11.2",
-  "description": "The headless CRM. Fills itself from your inbox and call recordings, prepares you for the next call, lives on your phone and draws whatever view you ask for. No server, no seats. Free.",
+  "version": "0.12.0",
+  "description": "The headless CRM. Fills itself from your inbox and call recordings, prepares you for the next call, lives on your phone and draws whatever view you ask for. No server to set up. The plugin is free.",
   "author": {
     "name": "Mark Lerner"
   },

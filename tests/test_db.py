@@ -110,6 +110,12 @@ class Database(Base):
         with self.assertRaises(AssertionError):
             sees("ana@x.com", "delete from crm.deal")
 
+    def test_a_row_from_an_older_version_is_not_shown_to_everyone(self):
+        self.sync()  # 0.11 writes four columns: it doesn't know the one that says who may see the record
+        self.pg("insert into crm.records values ('company_x', 'company', 'Private', 'ana')")
+        q = "begin; set local role authenticated; set local request.jwt.claims = '%s'; select count(*) from crm.records where id = 'company_x'; commit"
+        self.assertEqual([self.pg(q % json.dumps({"email": m})) for m in ("bo@x.com", "ana@x.com")], ["0", "1"])
+
     def test_through_a_connector(self):
         """No psql: Claude runs the files and hands back the answer, wrapped up as such tools do."""
         self.ok("add", "company", "name=Acme")
@@ -150,6 +156,20 @@ class Database(Base):
         self.same()
         self.assertEqual(self.pg("select size from crm.company"), "4")
         self.d = one
+
+    def test_a_start_date_that_moves_back(self):
+        self.ok("add", "company", "name=A", "--at", "2026-05-01")
+        self.ok("add", "company", "name=B", "--at", "2026-03-01")
+        self.sync()
+        self.ok("merge", "A", "B")
+        self.sync()
+        self.same()
+        self.assertEqual(self.pg("select name, created_at::date from crm.company"), "A|2026-03-01")
+        home, self.d = self.d, os.path.join(self.tmp, "other")
+        save(os.path.join(self.tmp, "a.txt"), self.pg(self.ok("db", "ask", "--all")))
+        self.ok("db", "in", os.path.join(self.tmp, "a.txt"))
+        self.assertEqual(self.rows("SELECT name, created_at FROM company"), [{"name": "A", "created_at": "2026-03-01"}])
+        self.d = home
 
     def test_random_histories(self):
         R = random.Random(3)

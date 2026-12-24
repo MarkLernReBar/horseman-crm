@@ -51,6 +51,10 @@
         },
         "instagram": {
           "type": "text"
+        },
+        "do_not_contact": {
+          "type": "bool",
+          "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"
         }
       }
     },
@@ -159,6 +163,10 @@
           "type": "link",
           "to": "partner",
           "means": "Who sent them"
+        },
+        "do_not_contact": {
+          "type": "bool",
+          "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"
         }
       }
     }

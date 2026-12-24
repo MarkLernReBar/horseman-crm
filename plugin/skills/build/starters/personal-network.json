@@ -6,6 +6,7 @@
   "objects": {
     "person_known": {
       "means": "Someone I want to stay in touch with",
+      "plural": "people",
       "title": "name",
       "stale_days": 90,
       "allow_same_name": true,
@@ -19,7 +20,8 @@
         "met_how": {"type": "text"},
         "introduced_by": {"type": "link", "to": "person_known"},
         "cares_about": {"type": "text", "many": true, "means": "What they light up about, and what they are working on now"},
-        "owe_them": {"type": "text", "many": true, "means": "Things I said I would do"}
+        "owe_them": {"type": "text", "many": true, "means": "Things I said I would do"},
+        "do_not_contact": {"type": "bool", "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"}
       }
     }
   }

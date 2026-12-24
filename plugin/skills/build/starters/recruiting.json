@@ -24,7 +24,8 @@
         "email": {"type": "email", "unique": true, "many": true},
         "phone": {"type": "phone", "many": true},
         "profile": {"type": "url"},
-        "came_from": {"type": "choice", "options": ["applied", "referral", "we reached out", "agency"]}
+        "came_from": {"type": "choice", "options": ["applied", "referral", "we reached out", "agency"]},
+        "do_not_contact": {"type": "bool", "means": "They asked us to stop. Kept out of lists for sending, call prep and the gone-quiet list"}
       }
     },
     "application": {

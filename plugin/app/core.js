@@ -15,14 +15,11 @@
     crypto.getRandomValues(b)
     return prefix + '_' + [...b].map((x) => ALPHA[x % ALPHA.length]).join('')
   }
+  // the same as norm_title() in scripts/crm.py: a mark is part of a word, and so is the end of "C++" and "C#"
   function norm(s) {
-    s = fold(s)
-      .replace(/[^\p{L}\p{N}_\s]/gu, ' ')
-    const t = s
-      .replace(/\b(inc|incorporated|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|sa|bv|pty|the)\b/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-    return t || s.replace(/\s+/g, ' ').trim()
+    const one = (x) => x.replace(/\s+/g, ' ').trim(),
+      w = fold(s).replace(/[\p{L}\p{N}_][+#]+(?![\p{L}\p{N}_+#])|[^\p{L}\p{N}\p{M}_\s]/gu, (x) => (x.length > 1 && /[+#]$/.test(x) ? x : ' '))
+    return one(w.replace(/(^|[^\p{L}\p{N}_])(?:inc|incorporated|llc|ltd|limited|co|corp|corporation|company|gmbh|plc|sa|bv|pty|the)(?![\p{L}\p{N}_])/gu, '$1 ')) || one(w) || one(fold(s))
   }
   class Stop extends Error {}
 
@@ -66,7 +63,9 @@
       last = new Date(Date.UTC(Y, M + 1, 0)).getUTCDate()
     return new Date(Date.UTC(Y, M, Math.min(day || dd, last))).toISOString().slice(0, 10)
   }
-  const fold = (s) => String(s).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
+  // marks people leave out; in other scripts a mark makes another letter
+  const MARKS = /[\u0300-\u036f\u0483-\u0487\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed\ufe0f]/g
+  const fold = (s) => String(s).toLowerCase().normalize('NFKD').replace(MARKS, '')
   const days_ = new Map() // the same few thousand days come up again and again
   const realDay = (s) => {
       let r = days_.get(s)
@@ -87,7 +86,7 @@
     }
     if (ty === 'formula') return null
     if (Array.isArray(v)) {
-      const xs = v.map(one)
+      const xs = v.filter((x) => x != null && x !== '').map(one)
       return !xs.length || xs.includes(null) || (xs.length > 1 && !d.many) ? null : d.many ? xs : xs[0]
     }
     const x = one(v)
@@ -103,10 +102,10 @@
       vals = (k) => e[k] == null || (obj(e[k]) && Object.values(e[k]).every(val)),
       ids = (k) => e[k] == null || (Array.isArray(e[k]) && e[k].every(text)),
       maybe = (k) => e[k] == null || str(e[k])
-    if (!obj(e) || !str(e.t) || !realTime(e.t) || !text(e.w) || !text(e.tx) || !text(e.op) || !Number.isSafeInteger(e.n) || e.n < 0 || !maybe('src')) return false
+    if (!obj(e) || !str(e.t) || !realTime(e.t) || !text(e.w) || !text(e.tx) || !text(e.op) || !Number.isSafeInteger(e.n) || e.n < 0 || !maybe('src') || !maybe('id')) return false
     if (e.at != null && !(str(e.at) && (realTime(e.at) || realDay(e.at)))) return false
     if (['put', 'act', 'task', 'del', 'res', 'merge'].includes(e.op) && !text(e.id)) return false
-    if (e.op === 'put') return maybe('o') && vals('set') && vals('add') && vals('rm') && ids('ext') && (e.ext || []).every((x) => x.includes(':'))
+    if (e.op === 'put') return maybe('o') && vals('set') && vals('add') && vals('rm') && ids('ext') && (e.ext || []).every((x) => x.includes(':')) && (e.began == null || (str(e.began) && (realTime(e.began) || realDay(e.began))))
     if (e.op === 'act') return str(e.kind) && str(e.text) && ids('on')
     if (e.op === 'task') {
       if (!vals('set') || !ids('on')) return false
@@ -143,6 +142,10 @@
     const c = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
     evs.sort((a, b) => c(a.t, b.t) || c(a.w, b.w) || c(a.tx, b.tx) || a.n - b.n)
     for (let i = evs.length - 1; i >= 0; i--) if (evs[i].op === 'undo' && !s.undone.has(evs[i].tx)) s.undone.add(evs[i].target)
+    // tasks whose every creation was undone: giving one a new title afterwards must not bring it back
+    const made = {}
+    if (s.undone.size) for (const e of evs) if (e.op === 'task' && e.set && 'title' in e.set && (!(e.id in made) || e.once)) made[e.id] = made[e.id] || !s.undone.has(e.tx)
+    s.unmade = new Set(Object.keys(made).filter((i) => !made[i]))
     for (const e of evs) if (e.op === 'purge') e.ids.forEach((x) => purged.add(x))
     for (const e of evs) {
       if (e.t > s.lastT) s.lastT = e.t
@@ -168,6 +171,7 @@
       const was = s.fldWas[r.o] || {},
         neu = {}
       r.updated = e.t
+      if (e.began && e.began < r.created) r.created = e.began // it can only move back, so two copies agree whichever is read first
       for (const x of e.ext || []) if (!r.ext.includes(x)) r.ext.push(x)
       for (const [k, v] of Object.entries(e.set || {})) neu[was[k] || k] = v
       for (let [k, v] of Object.entries(e.add || {})) {
@@ -177,7 +181,7 @@
       for (let [k, v] of Object.entries(e.rm || {})) {
         k = was[k] || k
         const x = list(v)
-        neu[k] = list(k in neu ? neu[k] : r.f[k]).filter((y) => !x.includes(y))
+        neu[k] = list(k in neu ? neu[k] : r.f[k]).filter((y) => !x.includes(y) && !(s.redirect[y] && x.includes(final(s, y))))
       }
       for (let [k, v] of Object.entries(neu)) {
         const old = k in r.f ? r.f[k] : null
@@ -185,17 +189,22 @@
           delete r.f[k]
           v = null
         } else r.f[k] = v
-        if (JSON.stringify(old) !== JSON.stringify(v)) s.changes.push({ at, by: e.w, id: i, field: k, old, new: v, tx: e.tx })
+        if (JSON.stringify(old) !== JSON.stringify(v)) s.changes.push({ at, by: e.w, id: i, field: k, old, new: v, tx: e.tx, src: e.src })
       }
     } else if (e.op === 'act')
-      s.acts[e.id] = { id: e.id, at, kind: e.kind, text: e.text, by: e.w, on: list(e.on), src: e.src || null, deleted: false }
+      s.acts[e.id] = { id: e.id, at, kind: e.kind, text: e.text, by: typeof e.by === 'string' && e.by ? e.by : e.w, on: list(e.on), src: e.src || null, deleted: false }
     else if (e.op === 'task') {
       let t = s.tasks[e.id]
       if (!t) {
-        if (!e.set || !('title' in e.set)) return
+        if (!e.set || !('title' in e.set) || s.unmade.has(e.id)) return
         t = s.tasks[e.id] = { id: e.id, title: '', due: null, owner: null, done: null, every: null, on: [], created: at, deleted: false }
       }
+      else if (e.once) return // made in two copies that were joined since
       Object.assign(t, e.set || {})
+      if (e.set && 'due' in e.set) {
+        delete t.day
+        if (Number.isInteger(e.day) && e.day >= 1 && e.day <= 31) t.day = e.day
+      }
       if (e.on != null) t.on = list(e.on)
     } else if (e.op === 'del' || e.op === 'res') {
       for (const m of [s.recs, s.acts, s.tasks]) if (m[e.id]) m[e.id].deleted = e.op === 'del'
@@ -216,7 +225,8 @@
           else r.f[f] = v
         }
         if (d.type === 'link' && f in r.f) {
-          const v = fix(r.f[f]).filter((x) => list(d.to).includes(s.recs[x].o))
+          // when two merged records were linked to each other, that link goes
+          const v = fix(list(r.f[f]).filter((x) => x === r.id || final(s, x) !== r.id)).filter((x) => list(d.to).includes(s.recs[x].o))
           if (!v.length) delete r.f[f]
           else r.f[f] = d.many ? v : v[0]
         }
@@ -289,11 +299,11 @@
         open = !st || st.kind === 'open',
         lim = (st || {}).stale_days || o.stale_days
       for (const [f, d] of Object.entries(o.fields))
-        if (d.deadline && open && r.f[f]) {
+        if (d.deadline && !d.many && open && r.f[f]) {
           const n = days(t, localDay(s, r.f[f]))
           if (n <= 14) out.dates.push({ id: r.id, field: f, date: r.f[f], days: n })
         }
-      if (open && lim) {
+      if (open && lim && r.f.do_not_contact !== true) {
         const touch = [last[r.id], since[r.id], r.created].filter(Boolean).sort().pop(),
           n = days(localDay(s, touch), t)
         if (n > lim) out.quiet.push({ id: r.id, days: n, limit: lim })
@@ -314,8 +324,8 @@
     if (d.type === 'money' || d.as === 'money')
       return Number(v).toLocaleString(undefined, {
         style: 'currency',
-        currency: s.schema.currency || 'USD',
-        minimumFractionDigits: 0,
+        currency: /^[A-Za-z]{3}$/.test(s.schema.currency || 'USD') ? s.schema.currency || 'USD' : 'XXX',
+        minimumFractionDigits: v % 1 ? 2 : 0,
         maximumFractionDigits: v % 1 ? 2 : 0,
       })
     if (d.type === 'bool') return v ? 'yes' : 'no'
@@ -347,18 +357,39 @@
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))
       .map((x) => x[2])
   }
+  // what makes two values of a unique field the same: +1 212 555 0100 and 212-555-0100 are one number
+  function key(d, v) {
+    if (d.type === 'phone') {
+      const [n, ...x] = String(v).split(' x'),
+        g = n.replace(/\D/g, '').replace(/^1(?=[2-9]\d{9}$)/, '') + (x.length ? ' x' + x.join(' x') : '')
+      if (g) return g
+    }
+    return String(v).toLowerCase()
+  }
   function lookup(s, ref, only) {
     ref = String(ref).trim()
     only = list(only)
     const i = final(s, ref),
       rs = live(s).filter((r) => !only.length || only.includes(r.o))
     if (s.recs[i] && !s.recs[i].deleted) return !only.length || only.includes(s.recs[i].o) ? [i] : []
-    const low = ref.toLowerCase()
-    let h = rs.filter(
-      (r) =>
-        r.ext.includes(ref) ||
-        Object.entries(s.objects[r.o].fields).some(([f, d]) => d.unique && list(r.f[f]).some((v) => String(v).toLowerCase() === low)),
-    )
+    const low = ref.toLowerCase(),
+      m = /^([a-z][a-z0-9_]*):([^]+)$/.exec(ref),
+      as = m && (s.objWas[m[1]] || m[1])
+    if (m && s.objects[as]) return !only.length || only.includes(as) ? lookup(s, m[2], as) : []
+    let h = rs.filter((r) => r.ext.includes(ref))
+    if (!h.length) {
+      // as each field would hold it: "Jo@X.com", "https://www.x.com/about", "(212) 555-0100"
+      const keys = {}
+      for (const [o, ob] of Object.entries(s.objects))
+        for (const [f, d] of Object.entries(ob.fields))
+          if (d.unique && !(d.type === 'domain' && ref.includes('@') && !only.length))
+            try {
+              keys[o + '.' + f] = key(d, d.type === 'link' ? ref : coerce(s, d, ref))
+            } catch (e) {
+              if (!(e instanceof Stop)) throw e
+            }
+      h = rs.filter((r) => Object.entries(s.objects[r.o].fields).some(([f, d]) => r.o + '.' + f in keys && list(r.f[f]).some((v) => key(d, v) === keys[r.o + '.' + f])))
+    }
     if (h.length) return h.map((r) => r.id)
     h = rs.filter((r) => norm(title(s, r.id)) === norm(ref))
     const x = h.filter((r) => title(s, r.id).toLowerCase() === low)
@@ -379,9 +410,10 @@
     if (['today', 'tomorrow', 'yesterday'].includes(x)) return plus(t, { today: 0, tomorrow: 1, yesterday: -1 }[x])
     let m = x.match(/^([+-]\d+)\s*(d|w|m)?$/)
     if (m) {
-      const n = m[1] * { d: 1, w: 7, m: 30 }[m[2] || 'd']
-      if (Math.abs(n) > 7e5) throw new Stop("'" + v + "' is too far away")
-      return plus(t, n)
+      const n = m[1] * { d: 1, w: 7, m: 30 }[m[2] || 'd'],
+        far = Math.abs(n) > 3e6 ? '' : plus(t, n)
+      if (!realDay(far)) throw new Stop("'" + v + "' is too far away")
+      return far
     }
     m = x.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[t ].*)?$/)
     if (m) return ymd(+m[1], +m[2], +m[3], v)
@@ -423,18 +455,33 @@
   }
   // a date stays a date; a time becomes UTC. The same as parse_when() in scripts/crm.py.
   function when(s, v) {
-    const x = String(v).trim()
+    const x = String(v)
+      .trim()
+      .replace(/(\d)\s*(utc|gmt)$/i, '$1Z')
+    const safe = (f) => {
+      let r = ''
+      try {
+        r = f()
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e
+      }
+      if (!realTime(r)) throw new Stop("'" + v + "' is too far away")
+      return r
+    }
     if (x.toLowerCase() === 'now') return new Date().toISOString().replace('Z', '000Z')
     let m = x.match(/^(\d{4}-\d\d-\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(Z|[+-]\d\d:?\d\d)?$/i)
     if (m && +m[2] < 24 && +m[3] < 60 && +(m[4] || 0) < 60) {
       const day = parseDate(s, m[1]),
         z = m[5]
-      return !z ? toUtc(s, day, +m[2], +m[3], +(m[4] || 0)) : new Date(day + 'T' + m[2] + ':' + m[3] + ':' + (m[4] || '00') + (/z/i.test(z) ? 'Z' : z.slice(0, 3) + ':' + z.slice(-2))).toISOString().replace('Z', '000Z')
+      return safe(() => !z ? toUtc(s, day, +m[2], +m[3], +(m[4] || 0)) : new Date(day + 'T' + m[2] + ':' + m[3] + ':' + (m[4] || '00') + (/z/i.test(z) ? 'Z' : z.slice(0, 3) + ':' + z.slice(-2))).toISOString().replace('Z', '000Z'))
     }
-    m = x.match(/^(.*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2})(?:,| at)?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$/i)
-    if (m && +m[2] < 24 && +m[3] < 60) return toUtc(s, parseDate(s, m[1]), m[4] ? (+m[2] % 12) + (m[4].toLowerCase() === 'p' ? 12 : 0) : +m[2], +m[3], 0)
+    m = x.match(/^(.*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2}|today|tomorrow|yesterday)(?:,| at)?\s+(\d{1,2})(?::(\d{2})(?::\d{2}(?:\.\d+)?)?(?!\d)|(?=\s*[ap]\.?m))\s*([ap])?\.?(?:m\.?)?$/i)
+    if (m && +m[2] < 24 && +(m[3] || 0) < 60) return safe(() => toUtc(s, parseDate(s, m[1]), m[4] ? (+m[2] % 12) + (m[4].toLowerCase() === 'p' ? 12 : 0) : +m[2], +(m[3] || 0), 0))
+    // never keep the day and drop the hour without a word
+    if (/\d:\d\d|\d\s*[ap]\.?m\b/i.test(x)) throw new Stop("'" + v + "' is not a time I can read; write 2027-03-04 14:30")
     return parseDate(s, x)
   }
+  const DOLLARS = 'USD CAD AUD NZD SGD HKD TWD MXN ARS CLP COP BRL'.split(' ')
   const SIGNS = { '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' }
   function person(s, v) {
     const ps = s.schema.people || [],
@@ -455,6 +502,7 @@
         if (t === 'money') {
           const base = (s.schema.currency || 'USD').toUpperCase(),
             code = /\b(USD|EUR|GBP|JPY|INR|CAD|AUD|CHF)\b/gi
+          if (x.includes('$') && !DOLLARS.includes(base)) throw new Stop("'" + v + "' is in dollars; this CRM keeps " + base)
           for (const c of [...x].map((c) => SIGNS[c]).filter(Boolean).concat((x.match(code) || []).map((c) => c.toUpperCase())))
             if (c !== base) throw new Stop("'" + v + "' is in " + c + '; this CRM keeps ' + base)
           x = x.replace(code, '').replace(/[$€£¥₹]/g, '')
@@ -471,6 +519,7 @@
         v = Number(body) * ({ k: 1e3, m: 1e6, mm: 1e6, bn: 1e9, b: 1e9 }[(m[2] || '').toLowerCase()] || 1)
       }
       if (!isFinite(v)) throw new Stop('not a number')
+      if (Math.abs(v) > 1e15) throw new Stop("'" + v + "' is too large a number")
       return Math.round(v * 1e6) / 1e6
     }
     if (t === 'bool') {
@@ -487,10 +536,13 @@
       if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;.]+$/.test(v)) throw new Stop("'" + v + "' is not an email address")
     }
     if (t === 'phone') {
-      const ext = v.match(/(?:ext\.?|x)\s*(\d+)\s*$/i),
-        core = (ext ? v.slice(0, ext.index) : v).trim(),
+      const ext = v.match(/(?:ext(?:ension|n)?\.?|x|#)\s*(\d+)\s*$/i),
+        whole = (ext ? v.slice(0, ext.index) : v).trim(),
+        core = /^(\+|00)/.test(whole) ? whole.replaceAll('(0)', '') : whole, // "+44 (0)20": the zero is only dialed at home
         g = core.replace(/\D/g, ''),
         pre = String(s.schema.phone_prefix || '').replace(/\D/g, '')
+      if (g.length > 17 || /\d[^a-z]*[a-z]{2,}[^]*\d/i.test(core) || core.split(/[/,;|\n]/).filter((x) => x.replace(/\D/g, '').length > 6).length > 1)
+        throw new Stop("'" + v + "' is more than one phone number, or has something else in it")
       if (g.length < 5) throw new Stop("'" + v + "' is not a phone number")
       v = core[0] === '+' ? '+' + g : core.startsWith('00') ? '+' + g.slice(2) : pre ? '+' + (g.length > 10 && g.startsWith(pre) ? g : pre + g.replace(/^0+/, '')) : g
       if (ext) v += ' x' + ext[1]
@@ -504,7 +556,7 @@
         .pop()
         .split(':')[0]
         .replace(/^www\./, '')
-      if (!/^[^\s.]+(\.[^\s.]+)+$/.test(v)) throw new Stop("'" + v + "' is not a domain")
+      if (!/^[^\s.,;]+(\.[^\s.,;]+)+$/.test(v)) throw new Stop("'" + v + "' is not a domain")
     }
     if (t === 'url') {
       if (/^(javascript|data|vbscript|file):/i.test(v) || / /.test(v)) throw new Stop("'" + v + "' is not a web address")
@@ -527,11 +579,13 @@
   function stamp(s) {
     let t = new Date().toISOString().replace('Z', '000Z')
     if (t <= s.lastT) {
-      const n = Number(s.lastT.slice(20, 26)) + 1
+      // one written without all six decimals sorts after its whole second
+      const n = s.lastT.length === 27 ? Number(s.lastT.slice(20, 26)) + 1 : 1e6
       t =
         n < 1e6
           ? s.lastT.slice(0, 20) + String(n).padStart(6, '0') + 'Z'
           : new Date(Date.parse(s.lastT.slice(0, 19) + 'Z') + 1000).toISOString().replace('Z', '000Z')
+      if (!realTime(t)) t = s.lastT // the last second of the year 9999
     }
     return t
   }
@@ -546,10 +600,20 @@
       t = stamp(s),
       events = [],
       lines = [],
+      notes = [],
       names = {}
+    // a required field left empty is said, not refused, as in scripts/crm.py
+    const missing = (i, only) => {
+      const r = s.recs[i],
+        miss = Object.entries(s.objects[r.o].fields).filter(([f, d]) => d.required && blank(r.f[f]) && (!only || only.includes(f)))
+      if (miss.length) notes.push("'" + title(s, i) + "' is missing " + miss.map(([f]) => f.replace(/_/g, ' ')).join(', '))
+    }
     const emit = (e) => {
       const x = Object.assign({ t, w: who, tx, n: events.length }, e, { src: e.src || src })
       for (const k in x) if (x[k] === undefined) delete x[k]
+      const fs = x.op === 'put' ? (s.objects[x.o || (s.recs[final(s, x.id)] || {}).o] || { fields: {} }).fields : {}
+      for (const [k, v] of Object.entries(x.set || {}).concat(Object.entries(x.add || {}))) if (fs[k] && !blank(v) && fit(fs[k], v) === null) throw new Stop(k + " can't hold '" + v + "'")
+      if (!sound(x)) throw new Stop('that holds something this CRM could not read back')
       events.push(x)
       apply(s, x)
     }
@@ -571,6 +635,7 @@
       )
     }
     const clean = (o, vals, me) => {
+      if (vals != null && (typeof vals !== 'object' || Array.isArray(vals))) throw new Stop('"set" must name the fields')
       const out = { set: {}, add: {}, rm: {} }
       for (let [k, v] of Object.entries(vals || {})) {
         let mode = 'set'
@@ -589,21 +654,22 @@
           if (mode === 'set') out.set[k] = null
           continue
         }
-        const xs = d.many ? (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\s*;\s*/).filter(Boolean) : [v]) : [v]
+        if (Array.isArray(v) && !d.many) throw new Stop(k + ' holds one value')
+        const xs = d.many ? (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\s*;\s*/) : [v]).filter((x) => x != null && x !== '') : [v]
         const c = uniq(
           xs.map((x) => {
             try {
               return d.type === 'link' ? one(x, d.to) : coerce(s, d, x)
             } catch (e) {
-              throw new Stop(k.replace(/_/g, ' ') + ': ' + e.message)
+              throw Object.assign(new Stop(k.replace(/_/g, ' ') + ': ' + e.message), { field: k })
             }
           }),
-        )
-        out[mode][k] = d.many ? c : c[0]
+        ).filter((x) => x !== '')
+        if (c.length || mode === 'set') out[mode][k] = !c.length ? null : d.many ? c : c[0]
         if (d.unique && mode !== 'rm')
           for (const x of c) {
-            const h = live(s, o).find((r) => r.id !== me && list(r.f[k]).some((y) => String(y).toLowerCase() === String(x).toLowerCase()))
-            if (h) throw Object.assign(new Stop(title(s, h.id) + ' already has the ' + k + ' ' + x), { exists: !me })
+            const h = live(s, o).find((r) => r.id !== me && list(r.f[k]).some((y) => key(d, y) === key(d, x)))
+            if (h) throw Object.assign(new Stop(title(s, h.id) + ' already has the ' + k + ' ' + x), { exists: !me, field: k, id: h.id })
           }
       }
       return out
@@ -621,12 +687,17 @@
       }
       return st
     }
+    // who gets a task about this record: the one the rule or stage names, or else the record's own person
+    const taskOwner = (i, want) => {
+      const r = s.recs[i],
+        got = want ? fill(i, String(want)).trim() : '',
+        p = got && got[0] !== '{' ? ((s.schema.people || []).length ? (person(s, got) || {}).id : got) : null
+      return p || Object.entries(s.objects[r.o].fields).filter(([f, d]) => d.type === 'person' && !d.many && r.f[f]).map(([f]) => r.f[f])[0]
+    }
     const entered = (i, st, from) => {
       if (!st || !st.on_enter) return
       const r = s.recs[i],
-        own = Object.entries(s.objects[r.o].fields)
-          .filter(([f, d]) => d.type === 'person' && !d.many && r.f[f])
-          .map(([f]) => r.f[f])[0]
+        own = taskOwner(i, st.on_enter.owner)
       const fs = s.objects[r.o].fields,
         ti = st.on_enter.task.replace(/\{([a-z0-9_]+)\}/g, (all, f) => (f === 'title' ? title(s, i) : f === 'today' ? today(s) : f === 'id' ? i : fs[f] ? show(s, fs[f], r.f[f]) : all)),
         due = plus(today(s), Number(st.on_enter.in_days || 0))
@@ -675,9 +746,8 @@
           w = ru.when
         if (w.object !== r.o || !(trig in w) || (trig !== 'created' && w[trig] !== detail) || !holds(r, ru.if)) continue
         for (const a of ru.then) {
-          const own = Object.entries(s.objects[r.o].fields).find(([f, d]) => d.type === 'person' && !d.many && r.f[f])
           try {
-            if (a.task) step({ do: 'task', title: fill(i, a.task), due: '+' + Math.trunc(a.in_days || 0) + 'd', on: [i], owner: a.owner || (own && r.f[own[0]]) }, 'rule:' + ru.name)
+            if (a.task) step({ do: 'task', title: fill(i, a.task), due: '+' + Math.trunc(a.in_days || 0) + 'd', on: [i], owner: taskOwner(i, a.owner) }, 'rule:' + ru.name)
             else if (a.set) step({ do: 'set', ref: i, set: fillAll(i, a.set) }, 'rule:' + ru.name)
             else step({ do: 'add', object: a.add.object, set: fillAll(i, a.add.set) }, 'rule:' + ru.name)
           } catch (e) {
@@ -694,16 +764,16 @@
         const o = s.objWas[op.object] || op.object,
           ob = s.objects[o]
         if (!ob) throw new Stop("this CRM has no '" + op.object + "'")
-        const vals = {}
-        for (const [f, d] of Object.entries(ob.fields)) if ('default' in d) vals[f] = d.default
-        Object.assign(vals, op.set)
+        const vals = { ...op.set }
+        for (const [f, d] of Object.entries(ob.fields)) if ('default' in d && !(f in vals)) vals[f] = d.default
         const sf = s.stage[o]
         if (sf && blank(vals[sf])) vals[sf] = name(ob.fields[sf].options[0])
         const c = clean(o, vals),
           v = {}
         for (const [k, x] of Object.entries(c.set)) if (x != null) v[k] = x
-        if (!v[ob.title]) throw new Stop('a ' + o + ' needs a ' + ob.title)
-        if (!ob.allow_same_name) {
+        if (!v[ob.title]) throw Object.assign(new Stop('a ' + o + ' needs a ' + ob.title), { field: ob.title })
+        // "force" lets the same name in twice, and nothing else
+        if (!op.force && !ob.allow_same_name) {
           const h = live(s, o).find(
             (r) =>
               norm(title(s, r.id)) === norm(v[ob.title]) &&
@@ -711,7 +781,7 @@
                 ([f, d]) => (d.unique || (sf && d.type === 'link' && !d.many)) && !blank(v[f]) && !blank(r.f[f]) && JSON.stringify(v[f]) !== JSON.stringify(r.f[f]),
               ),
           )
-          if (h) throw new Stop(title(s, h.id) + ' is already here')
+          if (h) throw Object.assign(new Stop(title(s, h.id) + ' is already here'), { field: ob.title, id: h.id, same: true })
         }
         const st = gate(o, {}, v)
         i = id(o)
@@ -721,12 +791,13 @@
         fire(rule, i, 'created')
         for (const f of Object.keys(s.recs[i].f)) fire(rule, i, 'changed', f)
         if (sf) fire(rule, i, 'enters', s.recs[i].f[sf])
+        missing(i)
       } else if (op.do === 'set') {
         i = one(op.ref)
         const r = s.recs[i],
           c = clean(r.o, op.set, i),
           after = Object.assign({}, r.f, c.set)
-        if (s.objects[r.o].title in c.set && !c.set[s.objects[r.o].title]) throw new Stop('it needs a ' + s.objects[r.o].title)
+        if (s.objects[r.o].title in c.set && !c.set[s.objects[r.o].title]) throw new Stop('a ' + r.o + ' needs a ' + s.objects[r.o].title)
         for (const [k, x] of Object.entries(c.add)) after[k] = list(after[k]).concat(x)
         for (const k of Object.keys(c.set)) if (JSON.stringify(r.f[k] == null ? null : r.f[k]) === JSON.stringify(c.set[k])) delete c.set[k]
         const some = (x) => (Object.keys(x).length ? x : undefined)
@@ -745,6 +816,7 @@
           fire(rule, i, 'changed', f)
           if (f === s.stage[r.o]) fire(rule, i, 'enters', s.recs[i].f[f])
         }
+        missing(i, Object.keys(c.set))
       } else if (op.do === 'log') {
         const kinds = s.schema.activity_kinds || ['note', 'call', 'email', 'meeting', 'message'],
           k = String(op.kind || 'note').toLowerCase()
@@ -772,7 +844,7 @@
       } else if (op.do === 'done' || op.do === 'reopen' || op.do === 'edit_task') {
         const k =
           s.tasks[op.ref] ||
-          Object.values(s.tasks).filter((k) => !k.done && !k.deleted && k.title.toLowerCase().includes(String(op.ref).toLowerCase()))
+          Object.values(s.tasks).filter((k) => !k.done === (op.do !== 'reopen') && !k.deleted && k.title.toLowerCase().includes(String(op.ref).toLowerCase()))
         const x = Array.isArray(k) ? (k.length === 1 ? k[0] : null) : k
         if (!x) throw new Stop("which task is '" + op.ref + "'?")
         i = x.id
@@ -791,11 +863,29 @@
           if (op.do === 'done' && was.every && !was.done) {
             const now = today(s)
             let due = was.due || now
-            const day = Number(due.slice(8))
+            const day = was.day || Number(due.slice(8))
             do due = later(due, was.every, day)
             while (due <= now)
-            emit({ op: 'task', id: id('task'), set: { title: was.title, due, owner: was.owner, every: was.every }, on: was.on })
+            // one name, so two people who both finish it get one next task
+            let n = i.replace(/-\d{8}$/, '') + '-' + due.replace(/-/g, '')
+            // done ahead of its day, so that name is used up, and nothing else would bring it back
+            while (s.tasks[n] && s.tasks[n].done && !Object.values(s.tasks).some((k) => k.id.split('-')[0] === n.split('-')[0] && k.every && !k.done && !k.deleted)) n += n.slice(-9)
+            if (s.tasks[n] && s.tasks[n].deleted) emit({ op: 'res', id: n })
+            emit({ op: 'task', id: n, once: 1, set: { title: was.title, due, owner: was.owner, every: was.every }, on: was.on, day: day === Number(due.slice(8)) ? undefined : day })
             more = '. Comes back ' + due
+          }
+          if (op.do === 'reopen' && was.every) {
+            // the next one is only there because this one was done
+            const evs = Object.values(s.txs)
+                .flatMap((x) => x.events)
+                .concat(events)
+                .filter((e) => e.op === 'task' && e.set),
+              at = evs.filter((e) => e.id === i && e.set.done).flatMap((e) => [e.tx + '#' + (e.n + 1), e.tx + '#' + (e.n + 2)]) // written right after it was done
+            for (const n of uniq(evs.filter((e) => at.includes(e.tx + '#' + e.n) && e.id !== i && e.set.every && e.set.title === was.title).map((e) => e.id)))
+              if (s.tasks[n] && !s.tasks[n].done && !s.tasks[n].deleted) {
+                emit({ op: 'del', id: n })
+                more = '. Took back the next one'
+              }
           }
           lines.push((op.do === 'done' ? 'Done: ' : 'Reopen: ') + x.title + more)
         }
@@ -811,7 +901,7 @@
     for (const op of list(ops)) step(op)
     // tells the script that this change has had its rules, so it won't run them a second time
     if (events.length && list(s.schema.rules).length) emit({ op: 'ran', txs: [tx] })
-    return { tx, t, w: who, events, lines }
+    return { tx, t, w: who, events, lines, notes }
   }
   const often = (e) => {
     const n = parseInt(e, 10),

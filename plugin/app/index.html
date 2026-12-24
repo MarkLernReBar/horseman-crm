@@ -20,6 +20,18 @@
       [hidden] {
         display: none !important;
       }
+      main,
+      dialog {
+        overflow-wrap: anywhere;
+      }
+      .vh {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
       header {
         position: sticky;
         top: 0;
@@ -52,6 +64,19 @@
         color: var(--bone);
         padding: 7px 8px;
         font-size: 14px;
+        max-width: 50%;
+      }
+      #lost {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 6px 20px 0;
+        color: var(--ember);
+      }
+      #lost button {
+        margin-left: 8px;
+        padding: 6px 0;
+        text-decoration: underline;
+        text-underline-offset: 3px;
       }
       nav {
         display: flex;
@@ -79,6 +104,7 @@
         outline-offset: -2px;
       }
       main {
+        outline: 0;
         padding-bottom: 200px;
       }
       main > * {
@@ -94,6 +120,22 @@
         padding-block: 0 8px;
         padding-inline: var(--pad) calc(var(--pad) + 200px);
         margin-bottom: 30px;
+      }
+      .sw {
+        display: flex;
+        gap: 20px;
+      }
+      .sw button {
+        padding: 10px 0;
+        color: var(--mist);
+      }
+      .sw button:hover {
+        color: var(--bone);
+      }
+      .sw button[aria-pressed='true'] {
+        color: var(--bone);
+        text-decoration: underline 1.5px;
+        text-underline-offset: 7px;
       }
       h2 span {
         font: 15px var(--text);
@@ -138,7 +180,13 @@
         font-size: 14px;
         line-height: 1.65;
         white-space: nowrap;
+        text-align: right;
         font-variant-numeric: tabular-nums;
+      }
+      .row em small {
+        max-width: 110px;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .row em.need {
         color: var(--hot);
@@ -172,21 +220,26 @@
         text-decoration: underline;
         text-underline-offset: 3px;
       }
-      .board {
-        margin-inline: auto;
+      /* It starts under the headline, runs to the right edge, and takes the left margin too when it needs it. */
+      main > .board {
+        --from: max(20px, min((100vw - 1200px) / 2, 100vw - var(--n) * 230px - 20px));
+        max-width: none;
+        min-height: calc(100dvh - 294px);
+        margin-bottom: -170px;
+        padding-inline: var(--from) 20px;
         display: flex;
         gap: 20px;
         overflow-x: auto;
-        padding-bottom: 12px;
         scroll-snap-type: x proximity;
-        scroll-padding-left: 20px;
+        scroll-padding-left: var(--from);
       }
       .col {
-        flex: 1 0 208px;
+        flex: 1 0 190px;
+        max-width: 420px;
         scroll-snap-align: start;
         align-self: stretch;
         border-top: 2px solid var(--ink);
-        padding-top: 11px;
+        padding: 11px 0 170px;
       }
       .col.over {
         background: var(--sunk);
@@ -197,8 +250,10 @@
       }
       .col h2 {
         display: flex;
+        flex-wrap: wrap;
         align-items: baseline;
         margin-bottom: 12px;
+        overflow-wrap: break-word;
       }
       .col h2 i {
         font: 15px var(--text);
@@ -214,8 +269,8 @@
         margin-top: 8px;
       }
       .crd {
-        display: block;
-        width: 100%;
+        cursor: pointer;
+        user-select: none;
         background: var(--raise);
         border-radius: var(--r);
         padding: 12px 13px;
@@ -241,6 +296,7 @@
         text-decoration: none;
         min-width: 0;
         overflow-wrap: anywhere;
+        text-wrap: balance; /* a name is never left alone on the last line */
       }
       .crd span i {
         flex: none;
@@ -250,9 +306,9 @@
         font-variant-numeric: tabular-nums;
       }
       .crd u {
-        display: block;
         text-decoration: none;
-        font-size: 14px;
+      }
+      .crd .ft {
         margin-top: 5px;
       }
       .srch {
@@ -264,7 +320,32 @@
         background: var(--raise);
       }
       .find {
+        display: flex;
+        gap: 10px;
         margin-bottom: 16px;
+      }
+      .find .btn {
+        flex: none;
+      }
+      .find .btn,
+      .fld .srch {
+        border-color: var(--edge);
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        margin: 4px 0 -8px;
+      }
+      .bar:empty {
+        display: none;
+      }
+      .bar .btn:only-child {
+        margin-top: 12px;
+      }
+      .bar .btn {
+        padding-block: 5px;
+        min-height: 36px;
       }
       summary.row { cursor: pointer; list-style: none; }
       summary.row::-webkit-details-marker { display: none; }
@@ -404,6 +485,10 @@
         position: sticky;
         bottom: 0;
       }
+      /* one thing to fill in at a time */
+      dialog.new #cap {
+        display: none;
+      }
       .sh {
         padding-bottom: 40px;
         min-height: calc(100dvh - 90px);
@@ -428,8 +513,8 @@
       }
       .fld {
         display: grid;
-        grid-template-columns: 130px 1fr;
-        gap: 12px;
+        grid-template-columns: 130px 1fr auto; /* what it is, its value, where it leads */
+        gap: 0 12px;
         align-items: center;
         border-top: 1px solid var(--line);
         min-height: 44px;
@@ -441,30 +526,181 @@
         color: var(--dim);
         font-size: 14px;
       }
-      .fld > button {
+      .fld > .val {
         padding: 9px 8px;
         margin-left: -8px;
         border-radius: var(--r);
-        overflow-wrap: anywhere;
         min-height: 42px;
       }
-      .fld > button:hover:enabled {
+      .fld > button.val:hover:enabled {
         background: var(--sunk);
       }
-      .fld > button:disabled {
+      .fld > .val {
+        grid-column: 2;
+      }
+      .fld > .val:disabled {
         cursor: default;
       }
-      .fld > button.e {
+      .fld > .e {
         color: var(--dim);
       }
-      .fld input,
-      .fld select {
-        width: 100%;
+      .val .lnk {
+        text-decoration: underline;
+        text-decoration-color: var(--edge);
+        text-underline-offset: 3px;
+      }
+      .val .lnk:hover {
+        text-decoration-color: currentColor;
+      }
+      .do {
+        display: inline-flex;
+        align-items: center;
+        min-height: 34px;
+        padding: 0 12px;
+        border-radius: var(--r);
+        box-shadow: 0 0 0 1px var(--edge);
+        color: inherit;
+        font-size: 14px;
+        text-decoration: none;
+      }
+      .do:hover {
+        background: var(--sunk);
+      }
+      .do.q {
+        box-shadow: none;
+        color: var(--dim);
+        margin-right: -12px;
+      }
+      .ed {
+        grid-column: 2 / -1;
+        width: calc(100% + 8px);
         padding: 8px;
         margin-left: -8px;
         border: 1.5px solid var(--hot);
         border-radius: var(--r);
         background: var(--raise);
+      }
+      .fld > small {
+        grid-column: 2 / -1;
+        padding: 4px 0 8px;
+        font-size: 14px;
+      }
+      /* a new record: every field open at once */
+      .new .fld {
+        border: 0;
+        padding: 5px 0;
+        align-items: start;
+      }
+      .new .fld > label {
+        padding-top: 11px;
+        color: var(--dim);
+        font-size: 14px;
+      }
+      .new .fld > div {
+        grid-column: 2 / -1;
+        position: relative;
+      }
+      .new .srch {
+        display: block;
+        max-width: none;
+        min-height: 46px;
+      }
+      .new [aria-invalid] {
+        border-color: var(--hot);
+      }
+      .new small {
+        display: block;
+        padding: 6px 0 2px;
+        font-size: 14px;
+      }
+      .got {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 46px;
+      }
+      .got > span {
+        flex: 1;
+      }
+      .opts {
+        position: absolute;
+        z-index: 2;
+        inset: calc(100% + 4px) 0 auto;
+        margin: 0;
+        padding: 5px;
+        list-style: none;
+        background: var(--raise);
+        border-radius: var(--r);
+        box-shadow:
+          0 0 0 1px var(--edge),
+          0 14px 40px rgb(15 11 24/0.2);
+      }
+      .opts li {
+        padding: 9px;
+        min-height: 44px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .opts li[aria-selected='true'] {
+        background: var(--sunk);
+      }
+      .opts li span {
+        margin-left: 8px;
+      }
+      .new .save {
+        margin-top: 22px;
+      }
+      .new .save .btn {
+        padding-inline: 28px;
+      }
+      .nxt {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .sec .nxt h2 {
+        margin: 0;
+      }
+      .how {
+        display: flex;
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .how > * {
+        min-height: 40px;
+        padding: 6px 10px;
+        font-size: 14px;
+        border: 1px solid var(--line);
+        border-radius: var(--r);
+        background: none;
+        color: var(--dim);
+      }
+      .ask {
+        margin-block: 18px 0;
+      }
+      .new small button,
+      .ask button {
+        margin-left: 8px;
+        padding: 6px 0;
+        color: var(--ink);
+        font-weight: 400;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .back {
+        display: block;
+        padding: 0 0 10px;
+        color: var(--mist);
+      }
+      .back:hover {
+        color: var(--bone);
+      }
+      .chg > summary {
+        padding: 12px 0;
+        cursor: pointer;
+        border-top: 1px solid var(--line);
+        color: var(--dim);
       }
       .tl {
         padding: 12px 0;
@@ -497,11 +733,48 @@
         display: flex;
       }
       #toast button {
+        flex: none;
         padding: 10px 12px;
         font-weight: 600;
         color: var(--ember);
       }
+      #toast > span:last-child {
+        padding-right: 12px;
+      }
+      #toast select {
+        border: 1px solid var(--seam);
+        border-radius: var(--r);
+        background: var(--night);
+        color: var(--bone);
+        padding: 7px 8px;
+        max-width: 160px;
+      }
+      /* never over Close or Back: beside the record where there is room, else below them */
+      dialog #toast {
+        inset-inline: 0 620px;
+        max-width: calc(100vw - 652px);
+      }
+      @media (max-width: 1100px) {
+        dialog #toast {
+          inset-inline: 0;
+          top: 76px;
+          max-width: calc(100vw - 32px);
+        }
+      }
       @media (max-width: 760px) {
+        /* a finger needs more than the outline shows */
+        .do {
+          position: relative;
+        }
+        .do::after {
+          content: '';
+          position: absolute;
+          inset: -5px;
+        }
+        .lnk {
+          padding: 9px 4px;
+          margin: -9px -4px;
+        }
         .cols {
           grid-template-columns: 1fr;
           gap: 0;
@@ -511,11 +784,13 @@
         }
         main > .band {
           min-height: 112px;
+          padding-block: 12px 18px;
           padding-inline: 16px 138px;
           margin-bottom: 24px;
         }
-        .board {
-          scroll-padding-left: 16px;
+        main > .board {
+          --from: 16px;
+          min-height: calc(100dvh - 266px);
           gap: 16px;
         }
         .col {
@@ -537,7 +812,10 @@
           font-size: 32px;
         }
         .fld {
-          grid-template-columns: 104px 1fr;
+          grid-template-columns: 104px 1fr auto;
+        }
+        #lost {
+          padding-inline: 16px;
         }
       }
     </style>
@@ -545,13 +823,13 @@
   <body>
     <header>
       <div class="top">
-        <b id="nm">Horseman CRM</b
-        ><select id="who" hidden aria-label="Who is using this"></select
-        ><claude-people></claude-people><claude-share></claude-share>
+        <b id="nm">Horseman CRM</b><claude-people></claude-people><claude-share></claude-share
+        ><select id="who" hidden aria-label="Who is using this"></select>
       </div>
-      <nav id="nav"></nav>
+      <p id="lost" role="alert" hidden></p>
+      <nav id="nav" aria-label="Views"></nav>
     </header>
-    <main id="main"><p class="dim" id="load">Opening your CRM</p></main>
+    <main id="main" tabindex="-1"><p class="dim" id="load">Opening your CRM</p></main>
     <div id="cap" hidden>
       <div class="nite">
         <div id="ans" hidden aria-live="polite"></div>
@@ -575,7 +853,8 @@
         </form>
       </div>
     </div>
-    <dialog id="dlg"></dialog>
+    <dialog id="dlg"><p class="vh" role="status"></p></dialog>
+    <p class="vh" role="status"></p>
     <div id="toast" class="nite" popover="manual"></div>
     <script src="core.js"></script>
     <script>
@@ -621,8 +900,14 @@
           L = new Map(),
           mine = new Map(),
           turns = [],
-          pend = null,
           busy = null,
+          path = [], // the record that is open, after the ones it was reached from
+          moving = null, // a stage it can enter once a field is filled in
+          editing = null, // finishes the field being edited
+          drafts = new Map(), // what is typed in a record and not sent
+          wrong = new Map(), // what was typed in a field and refused
+          more = new Map(), // how far each list is opened
+          chg = false,
           ready = { m: 0, b: 0, l: 0 }
         const day = (d) => {
           if (!d) return ''
@@ -634,6 +919,7 @@
           return x.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: Math.abs(n) > 300 ? 'numeric' : undefined })
         }
         const plural = (n) => {
+          if ((S.objects[n] || {}).plural) return cap1(S.objects[n].plural)
           n = n.replace(/_/g, ' ')
           return cap1(/[^aeiou]y$/.test(n) ? n.slice(0, -1) + 'ies' : /(s|x|z|ch|sh)$/.test(n) ? n + 'es' : n + 's')
         }
@@ -641,37 +927,169 @@
           const p = schema.people || []
           return p.length < 2 ? (p[0] || { id: 'me' }).id : p.some((x) => x.id === keep.get('hm-who')) ? keep.get('hm-who') : null
         }
+        const people = () => (schema && schema.people) || [],
+          team = () => people().length > 1,
+          named = (i) => (people().find((p) => p.id === i) || {}).name || (i === 'me' ? 'You' : i)
+        // one name is enough, unless two people share it
+        function first(i) {
+          const n = named(i),
+            a = n.split(' ')[0]
+          return people().filter((p) => named(p.id).split(' ')[0] === a).length > 1 ? n : a
+        }
+        const only = () => team() && !!me() && keep.get('hm-mine-' + me()) === '1',
+          tag = (i) => (i && team() && !only() ? first(i) : '')
+        function owner(r) {
+          const f = Object.entries(S.objects[r.o].fields).filter(([, d]) => d.type === 'person' && !d.many)
+          return f.length ? (f.map(([k]) => r.f[k]).find(Boolean) || null) : undefined
+        }
+        // a record with nowhere to put an owner, and a task that is nobody's, belong to everyone
+        const mineRec = (r) => !only() || [me(), undefined].includes(owner(r)),
+          mineTask = (t) => !only() || t.owner === me() || !people().some((p) => p.id === t.owner)
+        const why = (e) => cap1(e.message.replace(/there is no '(\w+)' yet$/, (a, i) => (S.recs[i] ? H.title(S, i) + ' has been deleted' : a)))
+
+        // Nothing is redrawn under a finger, a drag or a field being typed in; it waits until that is over.
+        let down = false,
+          drag = null,
+          want = false,
+          composing = false,
+          ut
+        const waits = []
+        const calm = (fn) => (down ? waits.push(fn) : fn())
+        const typing = () => {
+          const f = document.activeElement
+          return !!f && !!f.closest('.sh') && (composing || !!f.closest('.ed, .how'))
+        }
+        for (const n of ['start', 'end']) addEventListener('composition' + n, () => (composing = n === 'start'))
+        const flush = () => want && !typing() && draw()
+        function up() {
+          clearTimeout(ut)
+          setTimeout(() => {
+            down = false
+            for (const fn of waits.splice(0)) fn()
+            flush()
+          })
+        }
+        addEventListener(
+          'pointerdown',
+          () => {
+            down = true
+            drag = null
+            clearTimeout(ut)
+            ut = setTimeout(up, 4000)
+          },
+          true,
+        )
+        for (const n of ['pointerup', 'pointercancel']) addEventListener(n, up, true)
+        addEventListener('dragend', () => {
+          drag = null
+          flush()
+        })
+        addEventListener('focusout', () => setTimeout(() => calm(flush)))
+        // the same control after a redraw, or the one now in its place
+        function remember() {
+          const f = document.activeElement,
+            box = f && ['nav', 'main', 'dlg'].map($).find((b) => b !== f && b.contains(f))
+          if (!box || CAP.contains(f) || $('toast').contains(f)) return () => {}
+          const all = () => [...box.querySelectorAll('button,a,input,select,summary,[tabindex]')].filter((e) => !e.disabled && !CAP.contains(e) && !$('toast').contains(e)),
+            name = (e) => e.dataset.k || e.getAttribute('aria-label') || e.textContent,
+            k = name(f),
+            n = all().indexOf(f),
+            at = f.className === 'srch' && [f.selectionStart, f.selectionEnd]
+          return () => {
+            if (f.isConnected) return
+            const xs = all(),
+              same = xs.map((e, i) => [Math.abs(i - n), e]).filter((x) => name(x[1]) === k).sort((a, b) => a[0] - b[0])[0],
+              e = same ? same[1] : xs[Math.min(n, xs.length - 1)] || box
+            e.focus({ preventScroll: true })
+            if (at && same) e.setSelectionRange(...at)
+          }
+        }
+        const spot = (k, box) => [...(box || $('dlg')).querySelectorAll('[data-k]')].find((e) => e.dataset.k === k),
+          focusOn = (k) => {
+            const e = spot(k)
+            if (e) e.focus({ preventScroll: true })
+          }
+
         let tt
-        function toast(m, act, fn) {
-          const t = $('toast')
+        // what sits above the page has to sit inside the open record, or it can't be pressed
+        function dock() {
+          const g = $('dlg'),
+            t = $('toast'),
+            on = t.matches(':popover-open')
+          if (g.open === g.contains(t)) return
+          if (g.open) g.append(CAP, t)
+          else {
+            document.body.insertBefore(CAP, g)
+            document.body.append(t)
+          }
+          if (on) t.showPopover()
+        }
+        function toast(m, acts = [], ms = acts.length ? 8000 : 4500) {
+          const t = $('toast'),
+            k = (document.activeElement || {}).dataset?.k
           clearTimeout(tt)
+          dock()
+          if (t.matches(':popover-open')) t.hidePopover()
           t.replaceChildren(
             el('span', {}, m),
-            act
-              ? el(
-                  'button',
-                  {
-                    onclick: () => {
-                      t.hidePopover()
-                      fn()
+            ...acts.map((a) =>
+              a instanceof Node
+                ? a
+                : el(
+                    'button',
+                    {
+                      type: 'button',
+                      onclick: () => {
+                        t.hidePopover()
+                        a[1]()
+                        const f = document.activeElement,
+                          e = k && (f === document.body || t.contains(f)) && spot(k, document)
+                        if (e) e.focus({ preventScroll: true })
+                      },
                     },
-                  },
-                  act,
-                )
-              : el('span', { style: 'width:8px' }),
+                    a[0],
+                  ),
+            ),
           )
-          try {
-            t.hidePopover()
-          } catch {}
           t.showPopover()
-          tt = setTimeout(
-            () => {
-              try {
-                t.hidePopover()
-              } catch {}
-            },
-            act ? 8000 : 4500,
-          )
+          hear(m)
+          const bye = () => {
+            if (t.contains(document.activeElement) || t.matches(':hover')) return (tt = setTimeout(bye, 3000))
+            t.hidePopover()
+            if (failed.length) unsaved()
+          }
+          if (ms) tt = setTimeout(bye, ms)
+        }
+        function hear(m) {
+          const p = ($('dlg').open ? $('dlg') : document.body).querySelector(':scope > .vh')
+          p.textContent = ''
+          setTimeout(() => (p.textContent = m), 50)
+        }
+        // A list takes effect when picked with a pointer; with the keyboard, on Enter, so the arrows can look through it.
+        function chooser(s, fn) {
+          let keys = false
+          s.addEventListener('pointerdown', () => (keys = false))
+          s.addEventListener('keydown', (e) => {
+            keys = true
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              fn()
+            }
+          })
+          s.addEventListener('change', () => keys || fn())
+        }
+        const names = () => [el('option', { value: '' }, 'Who are you?'), ...people().map((x) => el('option', { value: x.id }, x.name || x.id))]
+        function pick(then) {
+          const s = el('select', { 'aria-label': 'Who are you?' }, names())
+          chooser(s, () => {
+            if (!s.value) return
+            keep.set('hm-who', s.value)
+            $('who').value = s.value
+            $('toast').hidePopover()
+            then()
+          })
+          toast('First choose who you are', [s], 30000)
+          s.focus()
         }
 
         // ---- data
@@ -682,56 +1100,106 @@
           S = H.replay(schema, evs)
           draw()
         }
-        async function save(ch, msg) {
+        let out = 0,
+          failed = []
+        addEventListener('beforeunload', (e) => {
+          if (!out && !failed.length) return
+          e.preventDefault()
+          e.returnValue = true
+        })
+        function unsaved() {
+          const n = failed.length
+          toast(
+            (n === 1 ? 'Not saved.' : n + ' changes not saved.') + ' Check your connection and try again.',
+            [
+              [
+                'Try again',
+                () => {
+                  for (const fn of failed.splice(0)) fn()
+                },
+              ],
+              ['Discard', () => (failed = [])],
+            ],
+            0,
+          )
+        }
+        // True once it is stored, null if it never can be. "again" makes the same change afresh; without it the caller still holds the words.
+        async function save(ch, msg, again) {
           const ds = H.docs(ch)
           for (const d of ds) mine.set(d.id, JSON.parse(d.data.j))
           rebuild()
+          out++
+          const slow = setTimeout(() => toast('Saving', [], 0), 700)
           try {
-            for (const d of ds) await db.doc('log/' + d.id).set(d.data)
-            toast(msg || 'Saved', ch.target ? null : 'Undo', () => save(H.undo(S, ch.tx, me()), 'Undone'))
+            for (const d of ds) {
+              await db.doc('log/' + d.id).set(d.data)
+              ch.sent = true
+            }
+            const undo = () => {
+              const u = H.undo(S, ch.tx, me())
+              save(u, 'Undone', () => save(u, 'Undone'))
+            }
+            toast((msg || 'Saved').replace(/\b\d{4}-\d\d-\d\d\b/g, day), ch.target ? [] : [['Undo', undo]])
             return true
           } catch (e) {
             for (const d of ds) mine.delete(d.id)
             rebuild()
-            toast(
-              e.code === 'quota_exceeded'
-                ? 'The database is full. Ask Claude to pack it.'
-                : e.code === 'invalid_argument'
-                  ? 'You can look at this CRM but not change it.'
-                  : 'Not saved. Check your connection and try again.',
-            )
+            const no = { invalid_argument: 'You can look at this CRM but not change it.', revoked: 'You no longer have access to this CRM.' }[e.code]
+            if (no) {
+              toast(no)
+              return null
+            }
+            if (again) {
+              failed.push(ch.sent ? () => save(ch, msg, again) : again)
+              if (e.code === 'quota_exceeded') toast('The database is full. Ask Claude to pack it.')
+              else unsaved()
+            } else toast(e.code === 'quota_exceeded' ? 'The database is full. Ask Claude to pack it.' : 'Not saved. Check your connection and try again.')
             return false
+          } finally {
+            out--
+            clearTimeout(slow)
           }
         }
-        function change(ops, msg) {
+        // True if the change went ahead, false if it waits for a name, or the reason it can't be made.
+        // "then" runs once it goes ahead, "back" if it can never be stored, "quiet" leaves it to the caller to say why not.
+        function change(ops, msg, { then, back, quiet } = {}) {
           if (!me()) {
-            toast('First choose who you are, at the top')
-            $('who').focus()
+            pick(() => change(ops, msg, { then, back }))
             return false
           }
           try {
             const ch = H.run(S, ops, me(), 'page')
-            if (ch.events.length) save(ch, msg || ch.lines[0])
+            if (then) then()
+            if (ch.events.length) save(ch, [msg || ch.lines[0], ...ch.notes].join('. '), () => change(ops, msg)).then((ok) => ok === null && back && back())
+            else if (then) draw()
             return true
           } catch (e) {
             if (!(e instanceof H.Stop)) throw e
-            toast(e.message[0].toUpperCase() + e.message.slice(1))
+            if (!quiet) toast(why(e))
             return e
           }
         }
 
         // ---- screens
         const staged = () => Object.keys(S.stage)
+        let drawn = '',
+          onDay = ''
         function draw() {
+          if (!schema || !S) return
+          if (down || drag) return void (want = true)
+          want = false
+          const refocus = remember()
+          onDay = H.today(S)
           $('load') && $('load').remove()
           $('nm').textContent = schema.name || 'Horseman CRM'
-          const p = schema.people || [],
-            w = $('who')
-          w.hidden = p.length < 2
-          if (!w.hidden && w.options.length !== p.length + 1) {
-            w.replaceChildren(el('option', { value: '' }, 'Who are you?'), ...p.map((x) => el('option', { value: x.id }, x.name || x.id)))
-            w.value = me() || ''
+          const w = $('who'),
+            list = JSON.stringify(people())
+          w.hidden = !team()
+          if (w.dataset.of !== list) {
+            w.dataset.of = list
+            w.replaceChildren(...names())
           }
+          w.value = me() || ''
           const tabs = [
             ['today', 'Today'],
             ...staged().map((o) => ['b-' + o, 'Pipeline' + (staged().length > 1 ? ': ' + plural(o) : '')]),
@@ -747,6 +1215,7 @@
                   onclick: () => {
                     tab = k
                     q = ''
+                    more.clear()
                     location.hash = k === 'today' ? '' : k
                     draw()
                     scrollTo(0, 0)
@@ -758,16 +1227,65 @@
             ),
           )
           const f = document.activeElement
-          if (!(f && f.id === 'srch'))
+          if (f && f.id === 'srch' && drawn === tab) rows($('rows'))
+          else {
+            const at = drawn === tab && document.querySelector('.board'),
+              x = at && at.scrollLeft
             $('main').replaceChildren(...(tab === 'today' ? todayView() : tab[0] === 'b' ? board(tab.slice(2)) : listView(tab.slice(2))))
-          else rows()
-          if (open && (!$('dlg').contains(f) || CAP.contains(f) || f.tagName === 'BUTTON')) {
-            sheet(open)
-            if (CAP.contains(f)) f.focus()
+            if (x) document.querySelector('.board').scrollLeft = x
+            drawn = tab
           }
+          if (open && $('dlg').open) typing() ? (want = true) : sheet(open)
           CAP.hidden = false
+          refocus()
         }
-        const go = (i) => () => sheet(i, true)
+        const go = (i) => () => visit(i)
+        // "+contact company comp_x" is the sheet for a new contact, opened from that company: a step in the path like any record
+        const singular = (o) => o.replace(/_/g, ' '),
+          stepName = (p) => (p[0] === '+' ? 'New ' + singular(p.slice(1).split(' ')[0]) : H.title(S, p))
+        let sentAt = 0 // Enter pressed twice saves one record; the second must not press the Add that gets the focus back
+        function addTo(o, css, f, i) {
+          const k = '+' + [o, f, i].filter(Boolean).join(' ')
+          return el('button', { type: 'button', className: css, 'data-k': k, 'aria-label': 'Add ' + singular(o), onclick: (e) => (e.detail || Date.now() - sentAt > 600) && (me() ? visit(k) : pick(() => visit(k))) }, 'Add')
+        }
+        const headline = (t, o) =>
+          el(
+            'div',
+            { className: 'band' },
+            el(
+              'div',
+              {},
+              el('h1', {}, t),
+              el(
+                'div',
+                { className: 'bar' },
+                team()
+                  ? el(
+                      'div',
+                      { className: 'sw', role: 'group', 'aria-label': 'Whose work to show' },
+                      ['Mine', 'Everyone'].map((n, k) =>
+                        el(
+                          'button',
+                          {
+                            type: 'button',
+                            'aria-pressed': String(only() === !k),
+                            onclick: () => {
+                              const set = () => {
+                                keep.set('hm-mine-' + me(), k ? '' : '1')
+                                draw()
+                              }
+                              me() || k ? set() : pick(set)
+                            },
+                          },
+                          n,
+                        ),
+                      ),
+                    )
+                  : null,
+                o ? addTo(o, 'btn') : null,
+              ),
+            ),
+          )
         function taskRow(t, late) {
           return el(
             'div',
@@ -791,31 +1309,35 @@
                   )
                 : null,
             ),
-            el('em', { className: late && t.due ? 'need' : '' }, day(t.due)),
+            el('em', {}, el('span', { className: late && t.due ? 'need' : '' }, day(t.due)), tag(t.owner) ? el('small', {}, tag(t.owner)) : null),
           )
         }
         const num = (n) => n.toLocaleString()
         // the first n, and a button that brings the next ones
-        function some(xs, n, make) {
-          const out = xs.slice(0, n).map(make)
-          if (xs.length > n) {
+        function some(xs, n, make, key) {
+          let k = more.get(key) || n
+          const out = xs.slice(0, k).map(make)
+          if (xs.length > k) {
             const b = el('button', { type: 'button', className: 'btn more' }, 'Show more of ' + num(xs.length))
-            let k = n
             b.onclick = () => {
-              b.before(...xs.slice(k, k + 50).map(make))
-              k += 50
-              if (k >= xs.length) b.remove()
+              const add = xs.slice(k, k + 50).map(make)
+              b.before(...add)
+              more.set(key, (k += 50))
+              if (k >= xs.length) {
+                add[0].focus({ preventScroll: true })
+                b.remove()
+              }
             }
             out.push(b)
           }
           return out
         }
         const group = (n, xs, make) =>
-          xs.length ? el('section', { className: 'grp' }, el('h2', {}, n, el('span', {}, num(xs.length))), some(xs, 25, make)) : null
+          xs.length ? el('section', { className: 'grp' }, el('h2', {}, n, el('span', {}, num(xs.length))), some(xs, 25, make, n)) : null
         const recRow = (i, small, right) =>
           el(
             'button',
-            { type: 'button', className: 'row', onclick: go(i) },
+            { type: 'button', className: 'row', 'data-k': i, onclick: go(i) },
             el('div', {}, H.title(S, i), el('small', {}, small)),
             el('em', {}, right),
           )
@@ -826,11 +1348,10 @@
         // calls Claude has prepared, from the calendar and what the CRM knows
         const calls = () =>
           H.list(extra.$calls).filter((x) => x && Date.parse(x.at) > Date.now() - 36e5 && Array.isArray(x.with) && x.with.every((i) => S.recs[i] && !S.recs[i].deleted)).slice(0, 8)
+        const hour = (at) => new Date(at.replace(/(\.\d{3})\d+Z$/, '$1Z')).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZone: H.zone(S) })
         function clock(at) {
-          const o = { hour: 'numeric', minute: '2-digit' }
-          o.timeZone = H.zone(S)
           const d = H.localDay(S, at)
-          return (d === H.today(S) ? '' : cap1(day(d)) + ', ') + new Date(at).toLocaleTimeString(undefined, o)
+          return (d === H.today(S) ? '' : cap1(day(d)) + ', ') + hour(at)
         }
         function prep(x) {
           const part = (n, v) => (v && v.length ? el('div', {}, el('dt', {}, n), el('dd', {}, [].concat(v).map((t) => el('p', {}, t)))) : null)
@@ -838,11 +1359,17 @@
         }
         function callRow(x, i) {
           const who = x.with.map((r, k) => [k ? ', ' : '', el('button', { type: 'button', className: 'lnk', onclick: go(r) }, H.title(S, r))])
-          return el('details', { className: 'call', open: !i }, el('summary', { className: 'row' }, el('div', {}, x.title, el('small', {}, who)), el('em', {}, clock(x.at))), prep(x))
+          const k = 'call ' + x.at + x.title
+          const fold = () => more.set(k, d.open ? 1 : 2)
+          const d = el('details', { className: 'call', open: more.has(k) ? more.get(k) === 1 : !i, ontoggle: fold }, el('summary', { className: 'row' }, el('div', {}, x.title, el('small', {}, who)), el('em', {}, clock(x.at))), prep(x))
+          return d
         }
         function todayView() {
-          const b = H.brief(S),
-            n = b.overdue.length + b.today.length
+          const b = H.brief(S)
+          for (const k of ['overdue', 'today', 'soon', 'undated']) b[k] = b[k].filter(mineTask)
+          for (const k of ['quiet', 'dates']) b[k] = b[k].filter((x) => mineRec(S.recs[x.id]))
+          const n = b.overdue.length + b.today.length,
+            whose = (i) => (tag(owner(S.recs[i])) ? ', ' + tag(owner(S.recs[i])) : '')
           const say = !H.live(S).length
             ? 'Nothing here yet. Tell it about someone below.'
             : n
@@ -881,7 +1408,7 @@
             group(
               'Gone quiet',
               b.quiet,
-              (x) => recRow(x.id, el('span', { className: 'need' }, x.days + ' days'), value(S.recs[x.id])),
+              (x) => recRow(x.id, [el('span', { className: 'need' }, x.days + ' days'), whose(x.id)], value(S.recs[x.id])),
             ),
             group(
               'Dates',
@@ -889,18 +1416,18 @@
               (x) =>
                 recRow(
                   x.id,
-                  x.days < 0 ? el('span', { className: 'need' }, cap1(x.field) + ' was ' + day(x.date)) : cap1(x.field) + ' ' + day(x.date),
+                  [x.days < 0 ? el('span', { className: 'need' }, cap1(x.field) + ' was ' + day(x.date)) : cap1(x.field) + ' ' + day(x.date), whose(x.id)],
                   value(S.recs[x.id]),
                 ),
             ),
           ].filter(Boolean)
           const acts = Object.values(S.acts)
-            .filter((a) => !a.deleted)
+            .filter((a) => !a.deleted && (!only() || a.by === me() || a.on.some((i) => owner(S.recs[i]) === me())))
             .sort((a, b) => (a.at < b.at ? 1 : -1))
             .slice(0, 8)
           if (acts.length) (right.length ? right : left).push(el('section', { className: 'grp' }, el('h2', {}, 'Latest'), acts.map(act)))
           return [
-            el('h1', { className: 'band' }, today ? today + (today === 1 ? ' call' : ' calls') + ' today, ' + (n ? n + ' to do' : 'nothing else due') : say),
+            headline(today ? today + (today === 1 ? ' call' : ' calls') + ' today, ' + (n ? n + ' to do' : 'nothing else due') : say),
             el('div', { className: 'cols' }, el('div', {}, left.length ? left : right.splice(0, 1)), el('div', {}, right)),
           ]
         }
@@ -935,7 +1462,7 @@
             T = H.times(S),
             Q = Object.fromEntries(H.brief(S).quiet.map((x) => [x.id, x.days])),
             v = S.objects[o].value,
-            all = H.live(S, o),
+            all = H.live(S, o).filter(mineRec),
             t = H.today(S)
           const cols = fs[sf].options.map((st) => {
             let rs = all.filter((r) => r.f[sf] === st.name)
@@ -949,27 +1476,41 @@
               el(
                 'h2',
                 { title: st.means || '' },
-                cap1(st.name),
+                el('b', { style: 'font-weight:inherit' }, cap1(st.name)),
                 el('span', {}, num(rs.length)),
                 sum ? el('i', { title: H.show(S, fs[v], sum) }, short(fs[v], sum)) : null,
               ),
-              some(rs, 40, (r) => {
-                const c = el(
-                  'button',
-                  { type: 'button', className: 'crd', draggable: true, onclick: go(r.id) },
-                  el('b', {}, H.title(S, r.id)),
-                  el('span', {}, el('s', {}, sub(r)), value(r) ? el('i', {}, value(r)) : null),
-                  Q[r.id] ? el('u', { className: 'need' }, 'Quiet ' + Q[r.id] + ' days') : null,
-                )
-                c.ondragstart = (e) => {
-                  e.dataTransfer.setData('text', r.id)
-                  e.dataTransfer.effectAllowed = 'move'
-                }
-                return c
-              }),
+              some(
+                rs,
+                40,
+                (r) => {
+                  const who = tag(owner(r))
+                  // not a <button>: Firefox won't drag one
+                  const c = el(
+                    'div',
+                    { role: 'button', tabIndex: 0, className: 'crd', draggable: true, 'data-k': r.id, onclick: go(r.id) },
+                    el('b', {}, H.title(S, r.id)),
+                    el('span', {}, el('s', {}, [sub(r), who].filter(Boolean).join(', ')), value(r) ? el('i', {}, value(r)) : null),
+                    Q[r.id] ? el('span', { className: 'ft' }, el('u', { className: 'need' }, 'Quiet ' + Q[r.id] + ' days')) : null,
+                  )
+                  c.onkeydown = (e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    visit(r.id)
+                  }
+                  c.ondragstart = (e) => {
+                    drag = r.id
+                    e.dataTransfer.setData('text', r.id)
+                    e.dataTransfer.effectAllowed = 'move'
+                  }
+                  return c
+                },
+                st.name,
+              ),
               past ? el('span', { className: 'dim' }, 'Last 90 days') : null,
             )
             c.ondragover = (e) => {
+              if (!drag) return
               e.preventDefault()
               c.classList.add('over')
             }
@@ -977,22 +1518,27 @@
             c.ondrop = (e) => {
               e.preventDefault()
               c.classList.remove('over')
-              move(e.dataTransfer.getData('text'), st.name)
+              const i = drag
+              drag = null
+              if (i) move(i, st.name)
             }
             return c
           })
           const op = all.filter((r) => (H.stageDef(S, r) || {}).kind === 'open'),
             sum = v ? op.reduce((n, r) => n + (Number(r.f[v]) || 0), 0) : 0
           return [
-            el('h1', { className: 'band' }, num(op.length) + ' open' + (sum ? ', ' + H.show(S, fs[v], sum) : '')),
-            el('div', { className: 'board' }, cols),
+            headline(num(op.length) + ' open' + (sum ? ', ' + H.show(S, fs[v], sum) : ''), o),
+            el('div', { className: 'board', style: '--n:' + cols.length }, cols),
           ]
         }
         function move(i, st) {
           const r = S.recs[i]
           if (!r) return
-          const x = change([{ do: 'set', ref: i, set: { [S.stage[r.o]]: st } }], H.title(S, i) + ' moved to ' + st)
-          if (x && x.needs) sheet(i, true, x.needs)
+          const x = change([{ do: 'set', ref: i, set: { [S.stage[r.o]]: st } }], H.title(S, i) + ' moved to ' + st, { quiet: true })
+          if (x.needs) {
+            visit(i)
+            ask(i, st, x.needs)
+          } else if (x instanceof H.Stop) toast(why(x))
         }
         function listView(o) {
           const i = el('input', {
@@ -1004,19 +1550,22 @@
             'aria-label': 'Find',
             oninput: () => {
               q = i.value
-              rows()
+              rows(d)
             },
           })
           const d = el('div', { id: 'rows' })
-          setTimeout(rows)
-          return [el('h1', { className: 'band' }, plural(o)), el('div', { className: 'find' }, i), d]
+          rows(d)
+          return [el('div', { className: 'band' }, el('h1', {}, plural(o))), el('div', { className: 'find' }, i, addTo(o, 'btn')), d]
         }
-        function rows() {
-          const d = $('rows')
-          if (!d) return
+        function rows(d) {
           const o = tab.slice(2),
-            T = H.times(S).last,
-            rs = q ? H.find(S, q, o) : H.live(S, o).sort((a, b) => ((T[a.id] || a.created) < (T[b.id] || b.created) ? 1 : -1)),
+            last = H.times(S).last,
+            T = { ...last }
+          // a company was in touch when someone there, or a deal with it, was
+          for (const x of H.live(S))
+            for (const [f, y] of Object.entries(S.objects[x.o].fields))
+              if (y.type === 'link') for (const i of H.list(x.f[f])) if ((last[x.id] || '') > (T[i] || '')) T[i] = last[x.id]
+          const rs = q ? H.find(S, q, o) : H.live(S, o).sort((a, b) => ((T[a.id] || a.created) < (T[b.id] || b.created) ? 1 : -1)),
             sf = S.stage[o]
           d.replaceChildren(
             ...rs
@@ -1037,41 +1586,174 @@
         }
 
         // ---- one record
-        function sheet(i, fresh, needs) {
+        let hist = true
+        let came = '' // what the sheet that is closing was opened from
+        const shut = (from) => {
+          came = typeof from === 'string' ? from : ''
+          $('dlg').close()
+        }
+        const leave = () => editing && editing(1)
+        function visit(i) {
+          leave()
+          if (i === open && $('dlg').open) return
+          path = path.concat(i)
+          try {
+            history.pushState({ path }, '')
+          } catch {
+            hist = false
+          }
+          arrive(path)
+        }
+        // the browser's Back, the link back in the record, and a record just opened all end here
+        function arrive(p) {
+          leave()
+          const from = p.length < path.length && path[p.length]
+          path = p
+          moving = null
+          chg = false
+          if (!p.length) return void ($('dlg').open && shut(from))
+          const last = p[p.length - 1]
+          last[0] === '+' ? fresh(last) : sheet(last, true)
+          if (from && spot(from)) spot(from).focus()
+        }
+        addEventListener('popstate', (e) => S && arrive((e.state && e.state.path) || []))
+        const back = () => (hist ? history.back() : arrive(path.slice(0, -1)))
+        // what was said about the last thing must not lie over the field to fill in now
+        const uncover = () => !failed.length && $('toast').matches(':popover-open') && $('toast').hidePopover()
+        // "Proposal needs a close date": opens that field, and filling it in finishes the move
+        function ask(i, to, needs) {
+          moving = { id: i, to, needs }
+          sheet(i)
+          uncover()
+          const b = spot('f:' + needs[0])
+          if (b) b.click()
+          hear('To move this to ' + to + ', add the ' + needs.join(' and ').replace(/_/g, ' '))
+        }
+
+        // +15185550134 as people write it; the country code is one, two or three digits long
+        function nice(v) {
+          const m = /^(\+?)(\d+)(.*)$/.exec(String(v))
+          if (!m) return String(v)
+          const c = m[1] ? /^(1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|\d{3})/.exec(m[2])[0] : '',
+            rest = m[2].slice(c.length).replace(/(\d{3})(?=\d{4,}$|(?:\d{3})+\d{4}$)/g, '$1 ')
+          return (c && '+' + c + ' ') + rest + m[3]
+        }
+        const shown = (d, v) => (d.type === 'phone' ? H.list(v).map(nice).join(', ') : H.show(S, d, v))
+        // where a value leads: only a number to call, an address to write to, a secure site, or a map
+        function reach(f, d, v) {
+          v = String(v)
+          if (d.type === 'phone') {
+            const m = /^(\+?\d{5,17})(?: x(\d{1,8}))?$/.exec(v)
+            return m && ['Call', 'tel:' + m[1] + (m[2] ? ',' + m[2] : '')]
+          }
+          if (d.type === 'email') return /^[^\s@<>"'(),:;\\]+@[^\s@<>"'(),:;\\/?#]+\.[^\s@<>"'(),:;\\/?#.]+$/.test(v) ? ['Email', 'mailto:' + encodeURIComponent(v).replace('%40', '@')] : null
+          if (d.type === 'text' && /(^|_)(address|location|venue)$/.test(f)) return ['Map', 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(v)]
+          if (d.type !== 'url' && d.type !== 'domain') return null
+          try {
+            const u = new URL(d.type === 'domain' ? 'https://' + v : v)
+            return u.protocol === 'https:' && !u.username && u.hostname.includes('.') ? ['Open', u.href] : null
+          } catch {
+            return null
+          }
+        }
+        function line(r, f, d) {
+          const k = r.id + '|' + f,
+            v = d.type === 'formula' ? (extra[r.id] || {})[f] : r.f[f],
+            ro = d.type === 'formula' || d.from,
+            w = el('div', { className: 'fld' }, el('span', { title: d.means || '' }, cap1(f)))
+          if (wrong.has(k)) {
+            edit(w, r, f, d, wrong.get(k))
+            return w
+          }
+          const txt = d.type === 'stage' && v ? cap1(v) : d.type === 'date' && v ? cap1(day(v)) : shown(d, v),
+            start = () => {
+              w.replaceChildren(w.firstChild)
+              edit(w, r, f, d)
+            },
+            b = (p, ...t) => el('button', { type: 'button', 'data-k': 'f:' + f, 'aria-label': cap1(f) + ': ' + (txt || (ro ? 'not known' : 'add')), onclick: start, ...p }, t)
+          if (d.type === 'link' && txt) {
+            w.append(el('div', { className: 'val' }, H.list(v).map((x, n) => [n ? ', ' : '', el('button', { type: 'button', className: 'lnk', onclick: go(x) }, H.title(S, x))])))
+            if (!ro) w.append(b({ className: 'do q', 'aria-label': 'Change ' + f.replace(/_/g, ' ') }, 'Change'))
+          } else {
+            // each number or address on its own line, beside what it is for
+            const xs = H.list(v),
+              to = xs.map((x) => reach(f, d, x))
+            if (!to.some(Boolean)) w.append(b({ className: txt ? 'val' : 'val e', disabled: !!ro }, txt || (ro ? 'Not known' : 'Add')))
+            else
+              xs.forEach((x, n) => {
+                const s = shown(d, x)
+                w.append(b({ className: 'val', disabled: !!ro, ...(n ? { 'data-k': 'f:' + f + n, 'aria-label': cap1(f) + ': ' + s } : {}) }, s))
+                if (!to[n]) return
+                const [verb, href] = to[n]
+                w.append(el('a', { className: 'do', href, ...(href[0] === 'h' ? { target: '_blank', rel: 'noopener noreferrer' } : {}), 'aria-label': verb + ' ' + s }, verb))
+              })
+          }
+          if (ro) w.lastChild.title = d.from ? 'Comes from ' + d.from : 'Worked out from other facts, last time Claude opened this'
+          return w
+        }
+        // who changed what, when, and where it came from
+        function changes(i) {
+          const by = new Map(),
+            fs = S.objects[S.recs[i].o].fields,
+            say = (d, v) => (d.type === 'date' ? day(String(v)) : H.list(v).every((x) => typeof x !== 'object') ? shown(d, v) : '')
+          for (const c of S.changes) if (c.id === i && fs[c.field]) by.has(c.tx) ? by.get(c.tx).push(c) : by.set(c.tx, [c])
+          const from = (s) =>
+            !s ? 'with Claude' : s === 'page' ? 'on this page' : s.startsWith('rule:') ? 'by the rule \u201c' + s.slice(5) + '\u201d' : 'from ' + cap1(s.split(':')[0])
+          return some(
+            [...by.values()].reverse(),
+            15,
+            (cs) =>
+              el(
+                'div',
+                { className: 'tl' },
+                el('span', { className: 'dim' }, [...new Set(cs.map((c) => named(c.by) + ', ' + day(cs[0].at) + (cs[0].at.length > 10 ? ' ' + hour(cs[0].at) : '') + ', ' + from(c.src)))].join('; ')),
+                cs.map((c) => {
+                  const d = fs[c.field],
+                    was = c.old == null ? '' : say(d, c.old)
+                  return el('p', {}, cap1(c.field) + ': ' + (c.new == null ? 'cleared' : say(d, c.new)) + (was ? ', was ' + was : ''))
+                }),
+              ),
+            'changes ' + i,
+          )
+        }
+        // what every sheet has at its top
+        const head = (kind, name) =>
+          el(
+            'div',
+            { className: 'hd' },
+            el(
+              'div',
+              { style: 'flex:1' },
+              path.length > 1 ? el('button', { type: 'button', className: 'back', onclick: back }, '\u2039 Back to ' + stepName(path[path.length - 2])) : null,
+              kind ? el('span', { className: 'dim' }, kind) : null,
+              el('h1', {}, name),
+            ),
+            el('button', { type: 'button', className: 'btn', onclick: shut }, 'Close'),
+          )
+        function lay(sh, label) {
+          const g = $('dlg'),
+            old = g.querySelector('.sh')
+          if (old) old.remove()
+          g.prepend(sh)
+          g.classList.toggle('new', sh.tagName === 'FORM')
+          g.setAttribute('aria-label', label)
+          if (!g.open) g.showModal()
+          dock()
+        }
+        function sheet(i, fresh) {
           const r = S.recs[i],
             g = $('dlg')
           if (!r || r.deleted) {
-            open = null
-            g.close()
+            if (g.open) shut()
+            else path = []
+            toast((r ? H.title(S, i) : 'This') + ' has been deleted')
             return
           }
           open = i
-          const fs = S.objects[r.o].fields,
+          const refocus = fresh ? () => {} : remember(),
+            fs = S.objects[r.o].fields,
             T = H.times(S),
             top = g.scrollTop
-          const line = ([f, d]) => {
-            const v = d.type === 'formula' ? (extra[i] || {})[f] : r.f[f],
-              ro = d.type === 'formula' || d.from,
-              txt =
-                d.type === 'link' && v
-                  ? H.list(v)
-                      .map((x) => H.title(S, x))
-                      .join(', ')
-                  : d.type === 'stage' && v
-                    ? cap1(v)
-                    : H.show(S, d, v)
-            const w = el('div', { className: 'fld' }, el('span', { title: d.means || '' }, cap1(f))),
-              b = el(
-                'button',
-                { type: 'button', className: txt ? '' : 'e', disabled: !!ro && d.type !== 'link' },
-                d.type === 'date' && v ? cap1(day(v)) : txt || (ro ? 'Not known' : 'Add'),
-              )
-            if (ro) b.title = d.from ? 'Comes from ' + d.from : 'Worked out from other facts, last time Claude opened this'
-            b.onclick = () => edit(w, b, r, f, d)
-            w.append(b)
-            if (needs && needs[0] === f) setTimeout(() => b.click(), 60)
-            return w
-          }
           const inc = {}
           for (const x of H.live(S))
             for (const [f, d] of Object.entries(S.objects[x.o].fields))
@@ -1085,93 +1767,123 @@
               .filter((a) => !a.deleted && a.on.some((x) => x === i || (near.has(x) && !S.stage[r.o])))
               .sort((a, b) => (a.at < b.at ? 1 : -1)),
             tasks = Object.values(S.tasks).filter((t) => !t.deleted && !t.done && t.on.includes(i))
-          const old = g.querySelector('.sh')
-          if (old) old.remove()
-          g.prepend(
+          const log = el('details', { className: 'chg', open: chg }, el('summary', {}, 'Who changed what')),
+            fill = () => log.children.length > 1 || log.append(...changes(i))
+          if (chg) fill()
+          log.ontoggle = () => {
+            if ((chg = log.open)) fill()
+          }
+          lay(
             el(
               'div',
               { className: 'sh' },
-              el(
-                'div',
-                { className: 'hd' },
-                el('div', { style: 'flex:1' }, el('span', { className: 'dim' }, cap1(r.o)), el('h1', {}, H.title(S, i))),
-                el('button', { type: 'button', className: 'btn', onclick: () => g.close() }, 'Close'),
-              ),
-              el('div', { style: 'margin-top:12px' }, Object.entries(fs).map(line)),
+              head(cap1(r.o), H.title(S, i)),
+              moving
+                ? el(
+                    'p',
+                    { className: 'ask need' },
+                    'To move this to ' + moving.to + ', add the ' + moving.needs.join(' and ').replace(/_/g, ' ') + '.',
+                    el(
+                      'button',
+                      {
+                        type: 'button',
+                        onclick: () => {
+                          moving = null
+                          draw()
+                        },
+                      },
+                      'Don\u2019t move it',
+                    ),
+                  )
+                : null,
+              el('div', { style: 'margin-top:12px' }, Object.entries(fs).sort(([a], [b]) => (a === S.objects[r.o].title) - (b === S.objects[r.o].title)).map(([f, d]) => line(r, f, d))),
               el(
                 'section',
                 { className: 'sec' },
                 el('h2', {}, 'Tasks'),
                 tasks.map((t) => taskRow(t, t.due && t.due < H.today(S))),
-                adder('Add a task, then press Enter', (v) => change([{ do: 'task', title: v, on: [i], due: 'tomorrow' }])),
+                adder('Add a task, then press Enter', 'task ' + i, (v) => ({ do: 'task', title: v, on: [i], due: 'tomorrow' })),
               ),
-              Object.entries(inc).map(([o, xs]) =>
-                el(
+              Object.keys(S.objects).map((o) => {
+                const xs = inc[o] || [],
+                  to = Object.entries(S.objects[o].fields).find(([, d]) => d.type === 'link' && !d.from && H.list(d.to).includes(r.o))
+                if (!xs.length && (!to || o === r.o)) return null
+                return el(
                   'section',
                   { className: 'sec' },
-                  el('h2', {}, plural(o), el('span', {}, xs.length)),
+                  el('div', { className: 'nxt' }, el('h2', {}, plural(o), xs.length ? el('span', {}, xs.length) : null), to ? addTo(o, 'do', to[0], i) : null),
                   xs
                     .slice(0, 20)
                     .map((x) => recRow(x.id, S.stage[o] ? cap1(x.f[S.stage[o]] || ' ') : sub(x) === H.title(S, i) ? '' : sub(x), value(x))),
-                ),
-              ),
+                )
+              }),
               el(
                 'section',
                 { className: 'sec' },
                 el('h2', {}, 'History'),
-                adder('Add a note, then press Enter', (v) =>
-                  change([
-                    {
-                      do: 'log',
-                      kind: (S.schema.activity_kinds || ['note']).includes('note') ? 'note' : S.schema.activity_kinds[0],
-                      text: v,
-                      on: [i],
-                    },
-                  ]),
-                ),
+                noter(i),
                 acts.slice(0, 60).map(act),
                 acts.length ? null : el('p', { className: 'dim' }, 'Nothing logged yet'),
+                log,
               ),
               el(
                 'button',
                 {
                   type: 'button',
                   className: 'btn more',
-                  onclick: () => {
-                    change([{ do: 'delete', ref: i }], H.title(S, i) + ' deleted')
-                    g.close()
-                  },
+                  onclick: () => change([{ do: 'delete', ref: i }], H.title(S, i) + ' deleted', { then: shut }),
                 },
                 'Delete',
               ),
             ),
+            cap1(r.o) + ': ' + H.title(S, i),
           )
-          if (!g.contains(CAP)) g.append(CAP)
-          if (!g.open) g.showModal()
           g.scrollTop = fresh ? 0 : top
+          refocus()
         }
-        function adder(ph, fn) {
+        // what kind of note it is and when it was: now, unless they say otherwise
+        function noter(i) {
+          const kinds = S.schema.activity_kinds || ['note', 'call', 'email', 'meeting', 'message'],
+            kk = 'kind ' + i,
+            ka = 'at ' + i,
+            now = new Date().toLocaleString('sv-SE', { timeZone: H.zone(S) }).slice(0, 16).replace(' ', 'T'),
+            kind = () => drafts.get(kk) || (kinds.includes('note') ? 'note' : kinds[0]),
+            how = el('select', { 'aria-label': 'What it was', 'data-k': kk, onchange: () => drafts.set(kk, how.value) }, kinds.map((x) => el('option', { value: x, selected: x === kind() }, cap1(x)))),
+            at = el('input', { type: 'datetime-local', 'aria-label': 'When it was', 'data-k': ka, value: drafts.get(ka) || now, oninput: () => drafts.set(ka, at.value) })
+          return [
+            el('div', { className: 'how' }, how, at),
+            adder('Add a note, then press Enter', 'note ' + i, (v) => ({ do: 'log', kind: kind(), text: v, on: [i], at: drafts.get(ka) || undefined }), [kk, ka]),
+          ]
+        }
+        function adder(ph, k, op, also = []) {
           const i = el('input', {
             className: 'srch',
             style: 'max-width:none;margin:6px 0 8px',
             placeholder: ph,
             'aria-label': ph,
+            'data-k': k,
+            value: drafts.get(k) || '',
+            oninput: () => drafts.set(k, i.value),
             onkeydown: (e) => {
-              if (e.key === 'Enter' && i.value.trim()) {
-                e.preventDefault()
-                const v = i.value.trim()
-                i.value = ''
-                i.blur()
-                if (fn(v) !== true) i.value = v
+              const v = i.value.trim()
+              if (e.key !== 'Enter' || e.isComposing || !v) return
+              e.preventDefault()
+              i.blur()
+              const was = also.map((x) => [x, drafts.get(x)])
+              const put = (t) => {
+                drafts.set(k, t)
+                for (const [x, y] of was) t && y ? drafts.set(x, y) : drafts.delete(x)
+                const now = spot(k)
+                if (now) now.value = t
               }
+              if (change([op(v)], null, { then: () => put(''), back: () => put(v) }) !== false) focusOn(k)
             },
           })
           return i
         }
-        function edit(w, b, r, f, d) {
-          const v = r.f[f]
-          let i,
-            sel = (os, cur) =>
+        // the control for one kind of field, holding what it has now
+        function box(d, v) {
+          const sel = (os, cur) =>
               el(
                 'select',
                 {},
@@ -1179,12 +1891,12 @@
                 os.map(([k, n]) => el('option', { value: k, selected: String(cur) === k }, n)),
               )
           if (d.type === 'stage' || (d.type === 'choice' && !d.many))
-            i = sel(
+            return sel(
               d.options.map((o) => [H.optName(o), H.optName(o)]),
               v,
             )
           else if (d.type === 'bool')
-            i = sel(
+            return sel(
               [
                 ['true', 'Yes'],
                 ['false', 'No'],
@@ -1192,50 +1904,59 @@
               v,
             )
           else if (d.type === 'person' && (S.schema.people || []).length)
-            i = sel(
+            return sel(
               S.schema.people.map((p) => [p.id, p.name || p.id]),
               v,
             )
-          else {
-            i = el('input', {
-              type: d.type === 'date' ? 'date' : d.type === 'email' && !d.many ? 'email' : 'text',
-              inputMode: /number|money/.test(d.type) ? 'decimal' : 'text',
-              value:
-                v == null
-                  ? ''
-                  : d.type === 'link'
-                    ? H.list(v)
-                        .map((x) => H.title(S, x))
-                        .join('; ')
-                    : H.list(v).join('; '),
-            })
-            if (d.type === 'link') {
-              const l = el(
-                'datalist',
-                { id: 'dl' },
-                H.list(d.to)
-                  .flatMap((o) => H.live(S, o))
-                  .slice(0, 500)
-                  .map((x) => el('option', { value: H.title(S, x.id) })),
-              )
-              w.append(l)
-              i.setAttribute('list', 'dl')
-            }
+          return el('input', {
+            type: d.type === 'date' ? 'date' : d.type === 'email' && !d.many ? 'email' : 'text',
+            inputMode: /number|money/.test(d.type) ? 'decimal' : 'text',
+            value:
+              v == null
+                ? ''
+                : d.type === 'link'
+                  ? H.list(v)
+                      .map((x) => H.title(S, x))
+                      .join('; ')
+                  : H.list(v).join('; '),
+          })
+        }
+        function edit(w, r, f, d, bad) {
+          const i = box(d, r.f[f])
+          if (d.type === 'link') {
+            const l = el(
+              'datalist',
+              { id: 'dl-' + f },
+              H.list(d.to)
+                .flatMap((o) => H.live(S, o))
+                .slice(0, 500)
+                .map((x) => el('option', { value: H.title(S, x.id) })),
+            )
+            w.append(l)
+            i.setAttribute('list', 'dl-' + f)
           }
+          i.classList.add('ed')
+          i.dataset.k = 'f:' + f
           i.setAttribute('aria-label', cap1(f))
-          const was = i.value
+          const was = i.value,
+            k = r.id + '|' + f
+          if (bad) i.value = bad.text
           let done = false
           const fin = (ok) => {
-            if (done) return
+            const n = i.value,
+              here = document.activeElement === i
+            if (done || (bad && ok && !here && n === bad.text)) return
             done = true
-            const n = i.value
-            if (document.activeElement === i) i.blur()
-            if (!ok || n === was) return sheet(r.id)
-            const x = change([{ do: 'set', ref: r.id, set: { [f]: n } }])
-            sheet(r.id, false, x && x.needs)
+            if (editing === fin) editing = null
+            wrong.delete(k)
+            if (ok && n !== was) store(r, f, n, k)
+            if (w.isConnected && S.recs[r.id]) w.replaceWith(line(S.recs[r.id], f, d))
+            if (here) focusOn('f:' + f)
+            flush()
           }
-          i.onkeydown = (e) => {
-            if (e.key === 'Enter') {
+          if (i.tagName === 'SELECT') chooser(i, () => fin(1))
+          i.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && i.tagName !== 'SELECT' && !e.isComposing) {
               e.preventDefault()
               fin(1)
             }
@@ -1244,20 +1965,256 @@
               e.stopPropagation()
               fin(0)
             }
+          })
+          i.onfocus = () => (editing = fin)
+          i.onblur = () => setTimeout(() => calm(() => fin(1)))
+          w.append(i)
+          if (bad) {
+            i.setAttribute('aria-invalid', 'true')
+            w.append(el('small', { className: 'need' }, bad.msg))
+          } else {
+            i.focus()
+            if (i.select && d.type !== 'date') i.select()
           }
-          if (i.tagName === 'SELECT') i.onchange = () => fin(1)
-          i.onblur = () => setTimeout(() => fin(1))
-          b.replaceWith(i)
-          i.focus()
-          if (i.select && d.type !== 'date') i.select()
+        }
+        // ---- a new record, by hand
+        // a link: type a few letters, pick a match, or name one that isn't here yet
+        function picker(d, id, got) {
+          const to = H.list(d.to),
+            i = el('input', { className: 'srch', id, role: 'combobox', autocomplete: 'off', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id + ' opts', placeholder: 'Type to find' }),
+            has = el('div', {}),
+            opts = el('ul', { className: 'opts', role: 'listbox', id: id + ' opts', hidden: true }),
+            all = el('div', {}, has, i, opts)
+          let xs = [],
+            n = 0
+          const show = () => {
+            opts.hidden = !xs.length
+            i.setAttribute('aria-expanded', String(!!xs.length))
+            opts.replaceChildren(
+              ...xs.map((x, k) =>
+                el(
+                  'li',
+                  { role: 'option', id: id + ' opt' + k, 'aria-selected': String(k === n), onpointerdown: (e) => e.preventDefault(), onclick: () => take(x) },
+                  x.id ? H.title(S, x.id) : 'Add \u201c' + x.name + '\u201d as a new ' + singular(to[0]),
+                  x.id && about(x.id) ? ' ' : null,
+                  x.id && about(x.id) ? el('span', { className: 'dim' }, about(x.id)) : null,
+                ),
+              ),
+            )
+            xs.length ? i.setAttribute('aria-activedescendant', id + ' opt' + n) : i.removeAttribute('aria-activedescendant')
+          }
+          const about = (x) => sub(S.recs[x]) || Object.entries(S.objects[S.recs[x].o].fields).filter(([f, y]) => y.unique && y.type !== 'link' && S.recs[x].f[f]).map(([f]) => H.list(S.recs[x].f[f])[0])[0]
+          const look = (t) => {
+            xs = to
+              .flatMap((o) => (t ? H.find(S, t, o) : H.live(S, o)))
+              .filter((r) => !got.some((g) => g.id === r.id))
+              .slice(0, 6)
+              .map((r) => ({ id: r.id }))
+            if (t && to.length === 1 && !S.stage[to[0]] && !H.lookup(S, t, to).length) xs.push({ name: t })
+            n = 0
+            show()
+          }
+          const hide = () => {
+            xs = []
+            show()
+          }
+          const paint = () => {
+            i.hidden = !!got.length && !d.many
+            has.replaceChildren(
+              ...got.map((g, k) => {
+                const t = g.id ? H.title(S, g.id) : g.name
+                return el(
+                  'div',
+                  { className: 'got' },
+                  el('span', {}, t, g.id ? null : el('small', { className: 'dim' }, 'New ' + singular(to[0]))),
+                  el('button', { type: 'button', className: 'do q', 'aria-label': 'Remove ' + t, onclick: () => (got.splice(k, 1), said(), i.focus()) }, 'Remove'),
+                )
+              }),
+            )
+          }
+          const said = () => {
+            paint()
+            i.dispatchEvent(new Event('input', { bubbles: true }))
+          }
+          const take = (x) => {
+            got.push(x)
+            i.value = ''
+            said()
+            ;(i.hidden ? has.querySelector('button') : i).focus()
+          }
+          i.oninput = () => (i.value.trim() ? look(i.value.trim()) : hide())
+          i.onblur = hide
+          i.onkeydown = (e) => {
+            if (e.isComposing) return
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              if (!xs.length) look(i.value.trim())
+              else {
+                n = (n + (e.key === 'ArrowDown' ? 1 : xs.length - 1)) % xs.length
+                show()
+              }
+            } else if (e.key === 'Enter' && xs.length) take(xs[n])
+            else if (e.key === 'Escape' && xs.length) {
+              hide()
+              e.stopPropagation()
+            } else return
+            e.preventDefault()
+          }
+          paint()
+          // what it holds, and the operations that make the ones that aren't here yet
+          const read = (ops) => {
+            const t = i.hidden ? [] : (d.many ? i.value.split(';') : [i.value]).map((x) => x.trim()).filter(Boolean)
+            const v = got.map((g) => {
+              if (g.id) return g.id
+              const as = 'new' + ops.length
+              ops.push({ do: 'add', object: to[0], as, set: { [S.objects[to[0]].title]: g.name } })
+              return '$' + as
+            })
+            return d.many ? v.concat(t) : v.concat(t)[0] || ''
+          }
+          return { all, i, read }
+        }
+        function fresh(k) {
+          const [o, from, id] = k.slice(1).split(' '),
+            ob = S.objects[o]
+          open = null
+          uncover()
+          if (!ob) return void ($('dlg').open ? shut() : (path = []))
+          const name = 'New ' + singular(o)
+          const was = drafts.get(k)
+          if (was) {
+            lay(was, name)
+            was.querySelector('.srch').focus()
+            return
+          }
+          const sf = S.stage[o],
+            st = sf && ob.fields[sf],
+            usual = (d) => {
+              try {
+                return H.blank(d.default) ? undefined : H.list(d.default).map((x) => H.coerce(S, d, x))
+              } catch {}
+            },
+            into = st && ((usual(st) || [])[0] || H.optName(st.options[0])),
+            needs = st ? H.list((st.options.find((x) => H.optName(x) === into) || {}).needs) : [],
+            own = people().length && (Object.entries(ob.fields).find(([, d]) => d.type === 'person' && !d.many) || [])[0]
+          // only what is needed first; the rest can be filled in on the record
+          const fs = Object.entries(ob.fields)
+              .filter(([f, d]) => d.type !== 'formula' && !d.from && ([ob.title, own, ob.value].includes(f) || d.required || d.unique || needs.includes(f) || ['email', 'phone', 'link'].includes(d.type)))
+              .sort(([a], [b]) => (b === ob.title) - (a === ob.title)),
+            ctl = {},
+            skip = [] // required fields they chose to leave empty
+          const rows = fs.map(([f, d]) => {
+            const n = 'new ' + f,
+              v = f === sf ? into : f === own ? me() : usual(d)
+            let c
+            if (d.type === 'link') c = ctl[f] = picker(d, n, f === from && S.recs[id] ? [{ id }] : [])
+            else {
+              const i = box(d, v)
+              i.id = n
+              i.className = 'srch'
+              if (i.tagName === 'INPUT') i.autocomplete = 'off'
+              c = ctl[f] = { all: el('div', {}, i), i, read: () => i.value }
+            }
+            return el('div', { className: 'fld' }, el('label', { htmlFor: n, title: d.means || '' }, cap1(f)), c.all)
+          })
+          let sent = false
+          const clear = () => {
+            for (const e of sh.querySelectorAll('small.need')) e.remove()
+            for (const e of sh.querySelectorAll('[aria-invalid]')) {
+              e.removeAttribute('aria-invalid')
+              e.removeAttribute('aria-describedby')
+            }
+          }
+          const say = (f, msg, ...can) => {
+            const c = ctl[f] || ctl[ob.title]
+            c.all.append(el('small', { className: 'need', id: 'why' }, msg, can.map(([n, fn]) => [' ', el('button', { type: 'button', onclick: fn }, n)])))
+            c.i.setAttribute('aria-invalid', 'true')
+            c.i.setAttribute('aria-describedby', 'why')
+            ;(c.i.hidden ? c.all.querySelector('button') : c.i).focus()
+            hear(msg)
+          }
+          const send = (force) => {
+            if (sent) return
+            clear()
+            const ops = [],
+              set = {}
+            for (const f in ctl) set[f] = ctl[f].read(ops)
+            const miss = fs.filter(([f, d]) => d.required && f !== ob.title && H.blank(set[f]) && !skip.includes(f)).map(([f]) => f)
+            if (set[ob.title].trim() && miss.length)
+              return say(miss[0], "'" + set[ob.title].trim() + "' is missing " + miss.join(', ').replace(/_/g, ' '), [
+                'Save without it',
+                () => {
+                  skip.push(...miss)
+                  send(force)
+                },
+              ])
+            const then = () => {
+                sent = true
+                sentAt = Date.now()
+                drafts.delete(k)
+                back()
+              },
+              undone = () => {
+                sent = false
+                drafts.set(k, sh)
+              },
+              x = change([...ops, { do: 'add', object: o, set, force }], set[ob.title].trim() + ' added', { quiet: true, then, back: undone })
+            if (!(x instanceof H.Stop)) return
+            const see = x.id && ['Open it', () => visit(x.id)]
+            say(x.field || (x.needs && x.needs[0]), why(x), ...[see, x.same && ['Add anyway', () => send(true)]].filter(Boolean))
+          }
+          const sh = el('form', { className: 'sh', noValidate: true }, head('', name), el('div', { style: 'margin-top:18px' }, rows), el('div', { className: 'fld save' }, el('div', {}, el('button', { className: 'btn p' }, 'Save'))))
+          sh.oninput = () => drafts.set(k, sh)
+          sh.onsubmit = (e) => {
+            e.preventDefault()
+            send()
+          }
+          lay(sh, name)
+          $('dlg').scrollTop = 0
+          ctl[ob.title].i.focus()
+        }
+        // stores one field, and the stage that was waiting for it
+        function store(r, f, n, k) {
+          const sf = S.stage[r.o],
+            one = (set, msg) => change([{ do: 'set', ref: r.id, set }], msg, { quiet: true, then: () => wrong.delete(k), back: () => refuse('You can look at this CRM but not change it.') }),
+            refuse = (msg) => {
+              wrong.set(k, { text: n, msg })
+              hear(msg)
+            }
+          let x
+          if (n && moving && moving.id === r.id && moving.needs.includes(f)) {
+            const { to } = moving
+            x = one({ [f]: n, [sf]: to }, H.title(S, r.id) + ' moved to ' + to)
+            if (x === true) moving = null
+            if (!x.needs) {
+              if (x === true) want = true
+            } else {
+              const left = x.needs
+              x = one({ [f]: n })
+              if (x === true) setTimeout(() => open === r.id && ask(r.id, to, left))
+            }
+          } else x = one({ [f]: n })
+          if (x === true) return
+          if (x && x.needs) return void setTimeout(() => open === r.id && $('dlg').open && ask(r.id, n, x.needs))
+          refuse(x ? why(x) : 'Not saved yet: first choose who you are')
+          if (x && !($('dlg').open && open === r.id)) toast(why(x), [['Fix it', () => visit(r.id)]])
         }
         $('dlg').onclose = () => {
-          open = null
-          document.body.insertBefore(CAP, $('dlg'))
-          draw()
+          leave()
+          const n = path.length,
+            from = path[0] || came
+          path = []
+          open = moving = null
+          dock()
+          if (n && hist) history.go(-n)
+          calm(() => {
+            draw()
+            const f = document.activeElement,
+              e = (f === document.body || $('dlg').contains(f)) && from && spot(from, $('main'))
+            if (e) e.focus({ preventScroll: true })
+          })
         }
         $('dlg').onclick = (e) => {
-          if (e.target === $('dlg')) $('dlg').close()
+          if (e.target === $('dlg')) shut()
         }
 
         // ---- say what happened
@@ -1357,21 +2314,24 @@ Rules:
         }
         function reset(txt) {
           turns = []
-          pend = null
           if (busy) busy.abort()
           busy = null
           answer()
           $('say').placeholder = sample ? 'What happened? Or ask anything' : 'What happened? Claude will file it'
-          $('say').value = txt || ''
+          if ($('say').value !== (txt || '')) $('say').value = txt || ''
           keep.set('hm-draft', txt || '')
           size()
         }
+        const said = () => turns.filter((_, k) => k % 2 === 0),
+          all = (...t) => t.filter((x) => x.trim()).join('\n')
+        // closes what Claude proposed; the words can come back
+        function drop() {
+          const t = said()
+          reset($('say').value)
+          toast('Nothing saved', [['Put my words back', () => reset(all(...t, $('say').value))]])
+        }
         async function submit(text) {
-          if (!me()) {
-            toast('First choose who you are, at the top')
-            $('who').focus()
-            return
-          }
+          if (!me()) return pick(() => submit(text))
           if (!sample) {
             const ch = H.run(S, [], me(), 'page')
             ch.events = [
@@ -1388,7 +2348,13 @@ Rules:
                 src: 'page',
               },
             ]
-            if (await save(ch, 'Kept. Claude will file it next time it opens this CRM.')) reset()
+            busy = { abort() {} } // so a second Enter does not file it twice
+            size()
+            const ok = await save(ch, 'Kept. Claude will file it next time it opens this CRM.'),
+              v = $('say').value
+            busy = null
+            if (ok) reset(v.trim().startsWith(text) ? v.trim().slice(text.length).trim() : v)
+            else size()
             return
           }
           turns.push(text)
@@ -1413,7 +2379,7 @@ Rules:
           } catch (e) {
             if (ac.signal.aborted) return
             busy = null
-            const t = turns.filter((_, k) => k % 2 === 0).join('\n')
+            const t = all(...said(), $('say').value)
             if (e.code === 'not_granted') sample = null
             reset(t)
             toast(
@@ -1429,80 +2395,88 @@ Rules:
           busy = null
           turns.push(JSON.stringify(out))
           out = out && typeof out === 'object' ? out : {}
-          const cancel = (n) => el('button', { type: 'button', className: 'btn', onclick: () => reset() }, n)
-          if (Array.isArray(out.ops) && out.ops.length) {
-            try {
-              pend = H.run(
-                S,
-                out.ops.filter((x) => x && x.do && !Array.isArray(x)).map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, every, as }) => ({
-                  do: d,
-                  ref,
-                  object,
-                  set,
-                  kind,
-                  text,
-                  on,
-                  at,
-                  title,
-                  due,
-                  owner,
-                  every,
-                  as,
-                })),
-                me(),
-                'page',
-              )
-              if (!pend.lines.length) {
-                pend = null
-                answer(el('p', {}, 'That is already recorded.'), el('div', { className: 'acts' }, cancel('Close')))
-                return
-              }
-              answer(
-                el(
-                  'ul',
-                  {},
-                  pend.lines.map((l) => el('li', {}, l.replace(/\b\d{4}-\d\d-\d\d\b/g, day))),
-                ),
-                el(
-                  'div',
-                  { className: 'acts' },
-                  el(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'btn p',
-                      id: 'ok',
-                      onclick: async () => {
-                        const p = pend,
-                          n = p.lines.length
-                        if (S.lastT >= p.t) for (const e of p.events) e.t = H.run(S, [], me()).t
-                        $('ok').disabled = true
-                        if (await save(p, 'Saved ' + n + (n === 1 ? ' change' : ' changes'))) reset()
-                        else $('ok').disabled = false
-                      },
-                    },
-                    'Save',
-                  ),
-                  cancel('Cancel'),
-                ),
-              )
-              $('say').placeholder = 'Or say what to change'
-              $('ok').focus()
-            } catch (e) {
-              if (!(e instanceof H.Stop)) throw e
-              answer(
-                el('p', { className: 'warn' }, e.message[0].toUpperCase() + e.message.slice(1) + '.'),
-                el('p', { className: 'dim' }, 'Add what is missing below, or cancel.'),
-                el('div', { className: 'acts' }, cancel('Cancel')),
-              )
-              turns[turns.length - 1] += '\n(The CRM refused: ' + e.message + ')'
-              $('say').focus()
-            }
-          } else {
+          if (Array.isArray(out.ops) && out.ops.length)
+            propose(
+              out.ops.filter((x) => x && x.do && !Array.isArray(x)).map(({ do: d, ref, object, set, kind, text, on, at, title, due, owner, every, as }) => ({
+                do: d,
+                ref,
+                object,
+                set,
+                kind,
+                text,
+                on,
+                at,
+                title,
+                due,
+                owner,
+                every,
+                as,
+              })),
+            )
+          else {
             const t = String(out.question || out.answer || 'I could not tell what to do with that. Try it another way.')
-            answer(el('p', { style: 'margin:0 0 6px' }, t), el('div', { className: 'acts' }, cancel('Close')))
+            answer(el('p', { style: 'margin:0 0 6px' }, t), acts(button('Close', out.answer && !out.question ? () => reset($('say').value) : drop)))
             $('say').focus()
           }
+        }
+        const button = (n, fn, p) => el('button', { type: 'button', className: 'btn', onclick: fn, ...p }, n),
+          acts = (...k) => el('div', { className: 'acts' }, k)
+        // Shows what will change. It is checked again on Save: a teammate may have moved on since.
+        function propose(ops, changed) {
+          let ch
+          const check = () => {
+            try {
+              return H.run(S, ops, me(), 'page')
+            } catch (e) {
+              if (!(e instanceof H.Stop)) throw e
+              refused(e, ops)
+            }
+          }
+          if (!(ch = check())) return
+          if (!ch.lines.length) return answer(el('p', {}, 'That is already recorded.'), acts(button('Close', () => reset($('say').value))))
+          const store = async () => {
+            if (!ch.sent) {
+              const now = check()
+              if (!now) return
+              if (now.lines.join('\n') !== ch.lines.join('\n')) return propose(ops, true)
+              ch = now
+            }
+            $('ok').disabled = true
+            const n = ch.lines.length
+            if (await save(ch, 'Saved ' + n + (n === 1 ? ' change' : ' changes'))) reset($('say').value)
+            else if ($('ok')) $('ok').disabled = false
+          }
+          answer(
+            changed ? el('p', { className: 'warn' }, 'Something changed since. Is this still right?') : null,
+            el(
+              'ul',
+              {},
+              ch.lines.map((l) => el('li', {}, l.replace(/\b\d{4}-\d\d-\d\d\b/g, day))),
+            ),
+            ch.notes.map((n) => el('p', { className: 'dim' }, n)),
+            acts(button('Save', store, { className: 'btn p', id: 'ok' }), button('Cancel', drop)),
+          )
+          $('say').placeholder = 'Or say what to change'
+          $('ok').focus()
+        }
+        // One thing is missing or wrong. The note in it can still be kept.
+        function refused(e, ops) {
+          const kept = [['log'], ['add', 'log']]
+            .map((k) => ops.filter((x) => k.includes(x.do)))
+            .find((x) => {
+              try {
+                return x.some((y) => y.do === 'log') && H.run(S, x, me(), 'page').lines.length
+              } catch (e) {
+                if (!(e instanceof H.Stop)) throw e
+              }
+            })
+          answer(
+            el('p', { className: 'warn' }, why(e).replace(/[^?.]$/, '$&.')),
+            el('p', { className: 'dim' }, e.needs ? 'Tell me that and I\u2019ll save it all.' : 'Tell me what to do instead and I\u2019ll save it all.'),
+            acts(kept ? button('Save just the note', () => propose(kept)) : null, button('Cancel', drop)),
+          )
+          turns[turns.length - 1] += '\n(The CRM refused: ' + e.message + ')'
+          $('say').focus()
         }
         function size() {
           $('go').disabled = !$('say').value.trim() || !!busy
@@ -1516,7 +2490,10 @@ Rules:
             e.preventDefault()
             $('f').requestSubmit()
           }
-          if (e.key === 'Escape') reset()
+          if (e.key === 'Escape' && !$('ans').hidden) {
+            e.preventDefault()
+            reset(all(...(document.querySelector('#ok') || busy || $('ans').querySelector('.warn') ? said() : []), $('say').value))
+          }
         }
         $('f').onsubmit = (e) => {
           e.preventDefault()
@@ -1527,18 +2504,32 @@ Rules:
           keep.set('hm-who', $('who').value)
           draw()
         }
+        const where = () => {
+          try {
+            return decodeURIComponent(location.hash.slice(1))
+          } catch {
+            return ''
+          }
+        }
         addEventListener('hashchange', () => {
-          const k = decodeURIComponent(location.hash.slice(1)) || 'today'
+          const k = where() || 'today'
           if (k !== tab && S) {
             tab = k
+            q = ''
             draw()
           }
         })
+        // a page left open overnight
+        const wake = () => S && H.today(S) !== onDay && draw()
+        document.addEventListener('visibilitychange', wake)
+        addEventListener('focus', wake)
+        setInterval(wake, 60000)
 
         // ---- start
+        const CLOSED = 'This CRM can\u2019t be opened right now. Close the page and try again later.'
         async function start() {
           const C = window.claude
-          tab = decodeURIComponent(location.hash.slice(1))
+          tab = where()
           $('say').value = keep.get('hm-draft') || ''
           size()
           const say = (t) => {
@@ -1551,11 +2542,25 @@ Rules:
           const slow = setTimeout(() => say('Still trying to reach your CRM. Check your connection.'), 10000),
             bad = (e) => {
               clearTimeout(slow)
-              say(
-                e.code === 'revoked'
-                  ? 'You no longer have access to this CRM.'
-                  : 'This CRM can\u2019t be opened right now. Close the page and try again later.',
-              )
+              const gone = e.code === 'revoked'
+              if (gone && !$('load')) {
+                schema = null
+                failed = []
+                $('dlg').close()
+                clearTimeout(tt)
+                if ($('toast').matches(':popover-open')) $('toast').hidePopover()
+                CAP.hidden = $('who').hidden = true
+                $('nav').replaceChildren()
+                $('main').replaceChildren(el('p', { className: 'dim', id: 'load', role: 'alert' }))
+              }
+              say(gone ? 'You no longer have access to this CRM.' : CLOSED)
+              if (!gone && !$('load')) {
+                const t = 'The connection to your CRM was lost. What you see may be out of date.',
+                  again = () => location.reload()
+                $('lost').replaceChildren(t, el('button', { type: 'button', onclick: again }, 'Reload'))
+                $('lost').hidden = false
+                if ($('dlg').open) toast(t, [['Reload', again]], 0)
+              }
             }
           let q1
           const later = () => {
@@ -1563,7 +2568,11 @@ Rules:
             q1 = setTimeout(() => {
               if (ready.m && ready.b && ready.l) {
                 clearTimeout(slow)
-                if (schema) rebuild()
+                if (schema) {
+                  const p = !S && history.state && history.state.path
+                  rebuild()
+                  if (p) arrive(p) // the record that was open before a reload
+                }
                 else say('This CRM is empty. Ask Claude to finish setting it up.')
               }
             }, 30)
@@ -1600,14 +2609,16 @@ Rules:
             later()
           }, bad)
           db.collection('log').onSnapshot((sn) => {
+            // our own change coming back is already on screen
+            const news = !ready.l || sn.docChanges().some((c) => c.type === 'removed' || !mine.has(c.doc.id))
             parse(L, sn)
             for (const k of L.keys()) mine.delete(k)
             ready.l = 1
-            later()
+            if (news) later()
           }, bad)
-          sample = await C.use('sample')
+          sample = await C.use('sample').catch(() => null)
           if (!sample) $('say').placeholder = 'What happened? Claude will file it'
-          const d = await C.use('dictation')
+          const d = await C.use('dictation').catch(() => null)
           if (d) {
             const m = $('mic')
             let base = '',
@@ -1636,7 +2647,7 @@ Rules:
             })
           }
         }
-        start()
+        start().catch(() => $('load') && ($('load').textContent = CLOSED))
       }
     </script>
   </body>

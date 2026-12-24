@@ -28,9 +28,9 @@ Rank by what is lost if it waits another day, not by size alone. Offer to draft 
 
 ## Before a call
 
-Do this for every call in the user's calendar with someone outside their business, today and up to noon on the next working day, without being asked, whenever you run the morning brief or autopilot.
+Do this for every call in the user's calendar with someone outside their business, up to the end of the next working day, or as far ahead as `CRM.md` says, without being asked, whenever you run the morning brief or autopilot.
 
-1. Read the calendar. Match guests by email, then by company domain. Someone new: say what the invitation and any earlier mail show about them, and suggest adding them.
+1. Read the calendar. Match guests by email, then by company domain. Someone new: say what the invitation and any earlier mail show about them, name them in the title, and suggest adding them. `with` takes their address.
 2. For each call, `get` the person, their company and the open deal or job. Read the last three activities in full, and any mail since.
 3. Write what a good colleague would say in the hallway, from the record only. Leave a part out if there is nothing true to put in it.
    - `goal`: the one thing that moves this forward, usually what the next stage `needs`
@@ -48,32 +48,33 @@ If the user owes something for a call today, say so first, and offer to draft it
 
 ## Pipeline review
 
-Run `pipeline` and `brief --json`, and `changes` through `sql` for what moved since last time. Cover:
+Run `pipeline`, `pipeline --by month` (`--owner ana` for one person) and `brief --json`, and `changes` through `sql` for what moved since last time. Cover:
 
 - **What moved**, forward, back, won and lost.
 - **What is stuck**: over its silence limit, or in a stage far longer than usual. Look at the last activity and say what
   it suggests.
-- **What isn't real**: close dates in the past, no next step, nobody on the other side replying. Say so directly.
+- **What isn't real**: close dates in the past or moved again and again (`slipping`), no next step, nobody on the other side replying. Say so directly.
   An honest smaller pipeline is more use.
 - **One pattern**, if the numbers support it: where deals die, which source wins. Give the count. Under about ten
   closed deals, call it a hint.
 
-The weighted total is only as good as the `p` values someone chose. If there is enough history, compare them with real
-win rates and suggest better ones.
+The weighted total uses real win rates once ten closed deals went through a stage, and says when it is a guess. No weighted total means not enough history: say that, don't make one up.
+`view manager` has all of this on one page for a team.
 
 ## Clean-up
 
 Run `check`. Then:
 
-- **Duplicates**: compare each pair with `get`. Same email or domain is certain. Same name alone is not. List the
+- **Duplicates**: compare each pair with `get`. Same email or domain is certain. Same name alone is not, nor is anything listed as possible. List the
   merges you propose, saying which record survives, and wait for a yes.
 - **Gaps**: fill them from the notes already in the CRM, with a source. Ask about the rest in one short list, only for open records.
+- **Contacted anyway**: ask whether the person came back to them. If so, clear `do_not_contact`.
 - **Stale**: propose closing them, with a reason for each.
 - **Unreadable lines**: usually a merge conflict in the log. Take out the conflict markers and keep every line from both sides. This is
   the only time to touch `log/` by hand; copy the folder first.
 
 ## On a schedule
 
-A scheduled run needs to reach the folder: a computer that is on, or a private repository. If it can't be reached, say that and stop.
-Never report on an old copy. An unattended brief only reads, apart from `tick`.
+A scheduled run needs to reach the CRM: a live page, a database, a private repository, or a folder on a computer that is on. If it can't be reached, say that and stop.
+Never report on an old copy. An unattended brief only reads, apart from `tick`. `run` shows questions still open from an autopilot; repeat them with their numbers.
 To have the CRM update itself as well, use horseman-crm:autopilot.

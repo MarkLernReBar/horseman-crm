@@ -12,6 +12,8 @@
 | `people` | `[{"id":"ana","name":"Ana Ruiz","email":"ana@x.com"}]`. With two or more, every write needs `--as`. For a database copy: `"sees": "own"`, `"takes_leads": true` (see the grow skill) |
 | `activity_kinds` | What can be logged, e.g. `["note","call","email","site visit"]` |
 | `rules` | What happens by itself: see the extend skill |
+| `targets` | What should be won: `{"every": "month", "team": 60000, "people": {"ana": 25000}}`, or per `week` or `quarter`. `"object"` when only one pipeline counts. Shown by `pipeline --by` |
+| `letterhead` | For quotes and receipts: `lines` (address, phone), `terms`, `receipt_note`, `valid_days`, and `tax_name`, `tax_rate` (0.2), `tax_included`. Only what they told you |
 | `systems` | Connected systems and what each owns: see the connect skill |
 | `objects` | The rest of this page |
 
@@ -30,6 +32,7 @@
 ```
 
 - `title` (required): the text field people call it by.
+- `plural`: when adding an s is wrong, e.g. `"people"`.
 - `value`: the money or number field that `pipeline` adds up. Not a formula: use a field someone fills in.
 - `stale_days`: silence limit for objects without stages, or stages without their own.
 - `allow_same_name`: turn on for people when shared names are common.
@@ -59,14 +62,16 @@ Add to any of them: `many` (a list), `unique` (blocks duplicates; also works as 
 `from` (the system that owns it, e.g. `"stripe"`; only changes sourced from there are accepted).
 Add to dates: `deadline` (appears in the brief from 14 days before until the record closes). A renewal is on a record that is already won: use a rule with `date` and `days_before` for it.
 
+A `bool` called `do_not_contact` is respected by `brief`, `calls`, `merge` and `--sendable`, and `check` asks when someone was contacted after it was set.
+
 ## Stages
 
 ```json
-{"name": "quoted", "kind": "open", "p": 0.5, "means": "They have a price in writing",
+{"name": "quoted", "kind": "open", "means": "They have a price in writing",
  "needs": ["price"], "stale_days": 5,
- "on_enter": {"task": "Chase quote: {title}", "in_days": 3}}
+ "on_enter": {"task": "Chase quote: {title}", "in_days": 3, "owner": "{owner}"}}
 ```
 
-`kind` is `open`, `won` or `lost`, and is required. `p` is the chance of winning, for the weighted total;
-leave it out until they have history, because an invented number makes an invented forecast. `needs` blocks entry
+`kind` is `open`, `won` or `lost`, and is required. `p` is a chance of winning (0 to 1) they chose themselves;
+leave it out, because an invented number makes an invented forecast. After ten closed records went through a stage, its real win rate is used instead. The task goes to the record's person unless `owner` names someone. `needs` blocks entry
 until those fields are filled. The first stage listed is the default for new records.

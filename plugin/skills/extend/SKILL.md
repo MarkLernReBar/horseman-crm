@@ -33,9 +33,9 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder. Rules
 ```
 
 - `when`: an `object`, and one of `created`, `enters` (a stage), `changed` (a field), `logged` (an activity kind), `date` with `days_before`
-  or `days_after`, or `quiet_days`.
+  or `days_after`, or `quiet_days`. With `days_before` it still fires late, until the date has passed.
 - `if`: fields that must hold: a value, `>=50000`, `!=lost`, `set`, `empty`. All must be true.
-- `then`: any of `task` (with `in_days`, `owner`), `set`, `add` (`{"object","set"}`). `{title}`, `{today}` and `{field}` are filled in.
+- `then`: any of `task` (with `in_days`, and `owner`: a person or a field such as `{owner}`; without it, whoever has the record), `set`, `add` (`{"object","set"}`). `{title}`, `{today}` and `{field}` are filled in.
 
 Rules never set off other rules. The first four kinds run the moment it happens, on the live page too. `date` and `quiet_days` wait for `crm.py tick`, which runs
 with the brief and autopilot, and fires each one once. For a stage that always makes one task, `on_enter` on the stage is simpler, and fills in `{title}` and `{field}` too.
@@ -46,10 +46,10 @@ A rule can't send, post or pay: it makes a task, and a person or a play does the
 ```json
 "per_truck": {"type": "formula", "as": "money", "sql": "price * 1.0 / trucks"},
 "lifetime":  {"type": "formula", "as": "money", "sql": "(SELECT sum(price) FROM job j WHERE j.fleet = fleet.id AND j.status_kind = 'won')"},
-"score":     {"type": "formula", "means": "0 to 100. Fit, size, and heard from lately", "sql": "(fit='strong')*50 + min(trucks,100)*0.3 + (last_activity_at > date('now','-30 day'))*20"}
+"score":     {"type": "formula", "means": "0 to 100. Fit, size, and heard from lately", "sql": "coalesce(fit='strong',0)*50 + min(coalesce(trucks,0),100)*0.3 + coalesce(last_activity_at > date('now','-30 day'),0)*20"}
 ```
 
-Any SQL expression over the record's own columns, or a subquery over other objects. It is worked out fresh each time, so it is never stale, and it works in
+One empty part makes the whole sum empty, so put `coalesce(x,0)` around each. Any SQL expression over the record's own columns, or a subquery over other objects. It is worked out fresh each time, so it is never stale, and it works in
 `list --sort`, views and `sql`. Build a score from what separated wins from losses, show the user the reasoning, and check it against closed deals before anyone trusts it.
 
 ## Plays

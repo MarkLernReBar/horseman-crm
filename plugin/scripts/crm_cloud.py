@@ -6,7 +6,7 @@ The page's database holds the same log as the folder:
     log/<tx>      one document per recent change
 Changes are only ever added, and each has its own id, so both sides can write at once.
 """
-import json, os, sys
+import json, os, re, secrets, sys
 
 PART = 180000  # characters of events in one document; the database allows 256 KiB
 PACK_AT = 300  # recent changes before they are packed together
@@ -27,30 +27,53 @@ def _save(m, root, st, name=".cloud.json"):
     m.write_json(os.path.join(root, name), st)
 
 
-def _docs(paths):
-    """Documents from whatever the database tools saved: one JSON object per line, or one JSON value."""
+def _docs(paths, Err, empty):
+    """Documents from whatever the database tools saved: one JSON object per line, or one JSON value. A file that holds
+    something else, or is cut off, stops it: work on half a history would look like the whole of it. Empty collections are counted in empty."""
     for p in paths:
-        with open(p, encoding="utf-8") as f:
+        with open(p, encoding="utf-8-sig") as f:
             text = f.read()
-        found = []
+        name, n, none, odd = os.path.basename(p), 0, False, None
         try:
             found = [json.loads(text)]
         except ValueError:
-            for line in text.splitlines():
-                line = line.strip().rstrip(",")
-                if line.startswith("{"):
+            found, at = [], 0
+            while at < len(text):  # not splitlines(): a note can hold a character that it takes for the end of a line
+                end = text.find("\n", at)
+                end = len(text) if end < 0 else end
+                line = text[at:end].strip().rstrip(",")
+                if line[:1] in ("{", "[") and line not in ("{", "["):
                     try:
                         found.append(json.loads(line))
                     except ValueError:
-                        pass
+                        line = line[:1]
+                if line in ("{", "["):  # one value over several lines
+                    at = text.index(line, at)
+                    try:
+                        x, end = json.JSONDecoder().raw_decode(text, at)
+                        found.append(x)
+                    except ValueError:
+                        if not text[at:end].rstrip().endswith("]"):  # "[careful]" is a remark
+                            raise Err("%s is cut off or damaged at line %d. Read that collection again; nothing was changed" % (name, text.count("\n", 0, at) + 1))
+                at = end + 1
         while found:
             x = found.pop(0)
             if isinstance(x, list):
+                none = none or not x
                 found = x + found
             elif isinstance(x, dict) and isinstance(x.get("data"), dict) and (x.get("id") or x.get("path")):
+                n += 1
                 yield str(x.get("path") or x["id"]).split("/")[-1], x["data"], x.get("version")
             elif isinstance(x, dict):
-                found = [v for k, v in x.items() if k in ("docs", "documents", "results", "items")] + found
+                more = [v for k, v in x.items() if k in ("docs", "documents", "results", "items", "data")]
+                none = none or x.get("count") == 0 or x.get("total") == 0
+                if x.get("id") or x.get("path"):
+                    odd = x
+                found = more + found
+        if odd and not n or not n and not none:
+            raise Err("%s holds no documents of a CRM page%s. Read the collection again, whole; nothing was changed" % (name, ", only their names" if odd else ""))
+        if not n:
+            empty.append(name)
 
 
 def _split(evs):
@@ -84,15 +107,28 @@ def _read(m, i, d):
         return None
 
 
+def _for(st, slug):
+    """What is known of one page says nothing about another."""
+    if slug and st["slug"] and slug != st["slug"]:
+        st = {"slug": slug, "known": {}, "meta": {}, "logdocs": {}, "basedocs": {}, "bases": 0}
+    st["slug"] = slug or st["slug"]
+    return st
+
+
 def pull(m, root, files, slug, name=".cloud.json"):
     """Bring the page's documents into the folder. Creates the folder the first time."""
-    st, evs, meta, new = _state(root, name), [], {}, 0
-    st["slug"] = slug or st["slug"]
-    st["logdocs"], st["basedocs"] = {}, {}
-    for i, d, ver in _docs(files):
+    st, evs, meta, new, empty, kinds = _for(_state(root, name), slug), [], {}, 0, [], set()
+    docs = list(_docs(files, m.CrmError, empty))
+    if not docs and name == ".cloud.json":
+        raise m.CrmError("no documents in those files. A page that has a CRM on it has at least 'meta'. For a new page, use: crm.py cloud out --slug <artifact id>")
+    st["logdocs"], st["basedocs"], st["damaged"], st["lost"] = {}, {}, [], 0
+    for i, d, ver in docs:
+        kinds.add("meta" if i in META else "log" if i.startswith("tx_") else "base")
+        st["bases"] = max(st["bases"], _number(i))
         got = _read(m, i, d)
         if got is None:
             print("note: the page's '%s' document is damaged; skipped, and left as it is on the page" % i)
+            st["damaged"].append(i)
             if i not in META:
                 continue
             st["meta"][i] = {"version": ver, "j": st["meta"].get(i, {}).get("j")}
@@ -105,12 +141,11 @@ def pull(m, root, files, slug, name=".cloud.json"):
                 st["logdocs"][i] = ver
             else:
                 st["basedocs"][i] = ver
-                st["bases"] = max(st["bases"], int("".join(c for c in i if c.isdigit()) or 0))
     fresh = not os.path.isfile(os.path.join(root, "crm.json"))
     if fresh and "schema" not in meta:
         raise m.CrmError("no usable schema document in those files; read the 'meta' collection too")
     if "schema" in meta:  # before anything is written
-        errs = m.validate_schema(json.loads(meta["schema"]["j"]))
+        errs = m.validate_schema(m.opens(json.loads(meta["schema"]["j"])))
         if errs:
             raise m.CrmError("the page's schema has problems:\n  - " + "\n  - ".join(errs))
     for d in ("log", "views", "plays"):
@@ -144,8 +179,11 @@ def pull(m, root, files, slug, name=".cloud.json"):
     told = {x for e in evs if e["op"] == "purge" for x in e["ids"]} - set(c.purged)
     if told:
         m.scrub(root, told)
+        calls = m.own_calls(root)
+        if calls and any(told & set(x["with"]) for x in calls):
+            m.save_calls(c, [x for x in calls if not told & set(x["with"])])
     gone = told | set(c.purged)
-    evs = [e for e in evs if e.get("id") not in gone and e.get("from") not in gone]
+    evs = [e for e in evs if e.get("id") not in gone and e.get("from") not in gone and m.note_key(e) not in gone]
     by = {}
     for e in evs:
         st["known"][e["tx"]] = max(st["known"].get(e["tx"], 0), e["n"] + 1)
@@ -156,8 +194,22 @@ def pull(m, root, files, slug, name=".cloud.json"):
     for w, es in by.items():
         with open(os.path.join(root, "log", w + ".jsonl"), "a", encoding="utf-8", newline="\n") as f:
             f.writelines(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in es)
+    if name == ".cloud.json" and "meta" in kinds and len({"log", "base"} - kinds) <= len(empty):
+        # everything on the page is here, so what it lacks is known now: a change noted as sent may never have arrived
+        there, was, st["known"] = {(e["tx"], e["n"]) for e in evs}, st["known"], {}
+        for tx, t in m.Crm(root, _anyone(root)).txs.items():
+            miss = [e["n"] for e in t["events"] if (tx, e["n"]) not in there]
+            if len(miss) < len(t["events"]) and (not miss or min(miss)):
+                st["known"][tx] = min(miss) if miss else max(e["n"] for e in t["events"]) + 1
+            if miss and min(miss) < was.get(tx, 0):
+                st["lost"] += 1
     _save(m, root, st, name)
     return new, fresh
+
+
+def _number(i):
+    x = re.match(r"b(\d+)", i)  # the count in a packed document's name; the letters after it keep two people apart
+    return int(x[1]) if x else 0
 
 
 def _anyone(root):
@@ -179,9 +231,9 @@ def _meta(root, k):
     return json.dumps({n: text(os.path.join(d, n)) for n in sorted(os.listdir(d)) if n.endswith(ext)} if os.path.isdir(d) else {}, ensure_ascii=False)
 
 
-def push(m, root, c, out):
+def push(m, root, c, out, slug=None):
     """Write what the page doesn't have yet as files, in batches the database accepts."""
-    st, sets, dels = _state(root), [], []
+    st, sets, dels = _for(_state(root), slug), [], []
     os.makedirs(out, exist_ok=True)
 
     def put(path, data, ver=None, op="set"):
@@ -233,6 +285,9 @@ def push(m, root, c, out):
             pend["known"][tx] = max(e["n"] for e in es) + 1
     # an erased person must be gone from the page too, so its whole log is written again without them
     erase = any(e["op"] == "purge" for e in todo)
+    if erase and [i for i in st.get("damaged") or [] if i not in META]:
+        raise m.CrmError("someone was erased here, so the page's history has to be written again, but it has damaged documents: %s. What they hold is unknown and may be about that person. "
+                         "Put the CRM on a new page (crm.py cloud out --slug <new artifact id>) and delete the old one" % ", ".join(st["damaged"]))
     pack = erase or len(st["logdocs"]) + len(pend["known"]) > PACK_AT
     size = sum(len(json.dumps(e)) for e in todo)
     if pack or size > PART:  # a big import, or many small changes: pack them
@@ -243,11 +298,15 @@ def push(m, root, c, out):
             dels += [{"op": "delete", "path": "base/" + i, "ifVersion": v} for i, v in st["basedocs"].items() if v and erase]
         for part in _split(sorted(todo, key=lambda e: (e["t"], e["tx"], e["n"]))):
             pend["bases"] += 1
-            put("base/b%05d" % pend["bases"], {"j": json.dumps(part, ensure_ascii=False, separators=(",", ":"))})
+            # a name of its own: someone else may be packing at this moment, and neither may write over the other
+            put("base/b%05d-%s" % (pend["bases"], "".join(secrets.choice("abcdefghjkmnpqrstvwxyz") for _ in range(6))), {"j": json.dumps(part, ensure_ascii=False, separators=(",", ":"))})
     else:
         for tx in pend["known"]:
             es = [e for e in todo if e["tx"] == tx]
-            put("log/" + tx + ("-r" if st["known"].get(tx) else ""), {"t": es[0]["t"], "w": es[0]["w"], "j": json.dumps(es, ensure_ascii=False, separators=(",", ":"))})
+            at = tx + ("-r" if st["known"].get(tx) else "")
+            while at in st["logdocs"] or at in (st.get("damaged") or []):
+                at += "-r" if at == tx else "r"
+            put("log/" + at, {"t": es[0]["t"], "w": es[0]["w"], "j": json.dumps(es, ensure_ascii=False, separators=(",", ":"))})
     batches, cur, size = [], [], 0
     for x, n in sets:
         if cur and (len(cur) == 40 or size + n > 850000):
@@ -283,18 +342,24 @@ def cmd_cloud(a, c_of, m, root):
         new, fresh = pull(m, root, a.files, a.slug)
         c = c_of()
         print("%s: %d new event(s) from the page" % ("folder created" if fresh else "folder updated", new))
-        n = c.catch_up()
-        for x in c.notes:
-            print(x)
-        if n:
-            print("ran the rules on %d change(s) made on the page, saved %s" % (n, c.commit()))
         notes = [x for x in c.acts.values() if x["kind"] == "inbox" and not x["deleted"]]
         for x in notes:
             print("WAITING FOR YOU  %s  %s: %s" % (x["id"], x["by"], x["text"]))
         if notes:
             print("Those were typed on the page without Claude. File each one, then delete it.")
+        n = c.catch_up()
+        for x in c.notes:
+            print(x)
+        if n:
+            print("ran the rules on %d change(s) made on the page, saved %s" % (n, c.commit()))
+        st = _state(root)
+        if st.get("lost"):
+            print("%d change(s) noted as sent are not on the page. The next 'cloud out' sends them again" % st["lost"])
+        if st.get("damaged"):
+            raise m.CrmError("%d of the page's documents are damaged and were skipped, so this folder may lack part of the history: %s. They stay on the page as they are. "
+                             "Everything else is in. Another copy of the CRM may still have what they held: 'cloud in' there, then 'cloud out'" % (len(st["damaged"]), ", ".join(st["damaged"])))
     elif a.action == "out":
-        slug, batches, dels = push(m, root, c_of(), a.out or os.path.join(root, "out", "cloud"))
+        slug, batches, dels = push(m, root, c_of(), a.out or os.path.join(root, "out", "cloud"), a.slug)
         m.dump({"slug": slug, "write_files": batches, "then_delete": dels, "next": "crm.py cloud sent" if batches or dels else "nothing to send"})
     elif a.action == "sent":
         print("noted: %d change(s) are on the page" % sent(m, root))
