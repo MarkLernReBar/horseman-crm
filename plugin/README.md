@@ -85,9 +85,9 @@ The script does what a language model shouldn't be trusted to do from memory: st
 ## What it doesn't do
 
 - **Nothing happens by itself between runs.** No web forms, email sequences or instant lead routing of its own. When you need one, `grow` suggests a connector that does it, such as Tally, Reply.io or Zapier, and ties it in. Most need their own account.
-- **Saved views are snapshots.** They show when they were made. The live page is always current, except for calculated fields and automation rules, which catch up when Claude next opens the CRM.
+- **Saved views are snapshots.** They show when they were made. The live page is always current, except for calculated fields and rules that wait for a date or a silence, which catch up when Claude next opens the CRM.
 - **No per-person permissions in a folder or on a page.** Anyone who has it can read all of it. With a Supabase database, people can be limited to reading their own records.
-- **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands took two to three seconds. From about 100,000 entries it suggests a Postgres database such as Supabase and keeps it in step: questions there took milliseconds in the same test. Changes still take a few seconds.
+- **It suits small teams.** In our test, with 33,000 records and 50,000 activities, everyday commands and the dashboard took two to three seconds. From about 100,000 entries it suggests a Postgres database such as Supabase and keeps it in step: questions there took milliseconds in the same test. Changes still take a few seconds.
 - **It needs somewhere that lasts.** A live page, a database such as Supabase, a folder on your computer or a private git repository. Claude's cloud workspace is temporary. The live page needs a Claude plan and app that can publish artifacts with a database, and holds about 100 MB.
 - **It can be wrong.** Claude reads your mail and notes and makes judgments. That is why every fact has a source and every change has an undo.
 

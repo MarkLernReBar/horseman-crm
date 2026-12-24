@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -556,7 +556,7 @@ class Crm:
     def _person(self, v):
         v = str(v).strip().lower()
         for pid, p in self.people.items():
-            if v in (pid.lower(), str(p.get("name", "")).lower(), str(p.get("email", "")).lower()):
+            if v in (pid.lower(), str(p.get("name", "")).lower(), *(str(x).lower() for x in as_list(p.get("email")))):
                 return pid
         hits = [pid for pid, p in self.people.items() if str(p.get("name", "")).lower().split(" ")[0] == v]
         return hits[0] if len(hits) == 1 else None
@@ -1042,15 +1042,21 @@ class Crm:
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, self.who + ".jsonl")
         data = "".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in self.out)
-        with open(p, "ab+") as f:
-            f.seek(0, 2)
-            if f.tell():
+        with open(p, "ab+", buffering=0) as f:
+            size = f.seek(0, 2)
+            if size:
                 f.seek(-1, 2)
                 if f.read(1) != b"\n":
                     data = "\n" + data
-            f.write(data.encode("utf-8"))
-            f.flush()
-            os.fsync(f.fileno())
+            left = memoryview(data.encode("utf-8"))
+            try:
+                while left:
+                    left = left[f.write(left):]
+                os.fsync(f.fileno())
+            except OSError as x:  # a full disk: take back the part that did fit, so half a change is never kept
+                with contextlib.suppress(OSError):
+                    f.truncate(size)
+                raise CrmError("nothing was saved: %s" % (x.strerror or x))
         self.out = []
         return self.tx
 
@@ -1685,6 +1691,10 @@ class Crm:
         c.executemany("INSERT INTO external VALUES(?,?,?)", [(i,) + tuple(x.split(":", 1)) for i, r in self.recs.items()
                                                              if not r["deleted"] and r["o"] in self.objects for x in r["ext"]])
         c.executemany("INSERT INTO syncs VALUES(?,?,?,?)", [(k, v["at"], cell(v["cursor"]), cell(v["note"])) for k, v in self.syncs.items()])
+        # without these a question that joins activity to records takes minutes in a large CRM
+        c.executescript("".join('CREATE INDEX "~%d" ON %s;' % (n, x) for n, x in enumerate((
+            "activity_on(activity_id)", "activity_on(record_id)", "activities(at)", "task_on(task_id)", "task_on(record_id)", "links(from_id)", "links(to_id)", "changes(record_id)", "external(record_id)",
+            *('"%s"("%s")' % (o, f) for o, x in self.objects.items() for f, d in x["fields"].items() if d["type"] in ("link", "stage") and not d.get("many"))))))
         c.commit()
         self._db, self.formula_errors = c, []
         for n, o in self.objects.items():
@@ -1931,10 +1941,16 @@ syncs(system, at, cursor, note).""" % "".join("; %s also has %s_since, %s_kind (
     return "\n".join(L)
 
 
+def still(c, new):
+    """Who is acting, under a design that may have just gained its first people, or lost this one."""
+    ids = [p["id"] for p in new.get("people") or []]
+    return c.who if c.who in ids or not ids else ids[0]
+
+
 def schema_diff(c, new):
     """What changes, and what it does to the data that is already there."""
     msgs, risky = [], []
-    nc = Crm(c.root, c.who if c.who in {p["id"] for p in new.get("people", [])} or not new.get("people") else new["people"][0]["id"], new)
+    nc = Crm(c.root, still(c, new), new)
     nc.db()
     if nc.formula_errors:
         raise CrmError("a formula doesn't work:\n  - " + "\n  - ".join(nc.formula_errors))
@@ -2051,7 +2067,7 @@ def cmd_schema(a, c):
     c.commit()
     write_json(os.path.join(c.root, "crm.json"), new)
     print("applied")
-    views().follow(Crm(c.root, c.who), c, sys.modules[__name__])
+    views().follow(Crm(c.root, still(c, new)), c, sys.modules[__name__])
 
 
 def kv(pairs):
@@ -2775,7 +2791,7 @@ def main(argv=None):
         A("--create-links", action="store_true", help="create linked records that don't exist yet"), A("--on-match", choices=["error", "skip", "fill", "update"], default="error"), A("--at"), EXT)
     cmd("set", "change a record: set jo@x.com title=CEO tags+=vip", A("ref"), A("fields", nargs="*"), EXT, SRC, F, DRY, A("--create-links", action="store_true"), A("--at"))
     cmd("change", "change many records at once: change deal --where \"owner='sam'\" owner=ana --dry-run", A("object"), A("fields", nargs="+"), A("--where", required=True, help="SQL condition"), SRC, F, DRY)
-    cmd("log", "log an activity: log call 'What was said' --on jo@x.com --on 'Big deal'", A("kind"), A("text"), A("--on", action="append", required=True), A("--at"), SRC, F, DRY)
+    cmd("log", "log an activity: log call 'What was said' --on jo@x.com --on 'Big deal'", A("kind"), A("text", help="what was said; - reads it from stdin"), A("--on", action="append", required=True), A("--at"), SRC, F, DRY)
     cmd("task", "add a task: task 'Send quote' --due +3d --on jo@x.com", A("title"), A("--due"), A("--owner"), A("--every", help="brings it back when done: 2w, 1m, 3m, 1y"), A("--on", action="append"), SRC, DRY)
     cmd("done", "finish a task", A("ref"))
     cmd("reopen", "bring a finished task back", A("ref"))
@@ -2865,7 +2881,7 @@ def main(argv=None):
             else:
                 ops = [{"add": lambda: {"object": a.object, "set": kv(a.fields), "create_links": a.create_links, "on_match": a.on_match},
                         "set": lambda: {"ref": a.ref, "set": kv(a.fields), "create_links": a.create_links},
-                        "log": lambda: {"kind": a.kind, "text": a.text, "on": a.on},
+                        "log": lambda: {"kind": a.kind, "text": sys.stdin.read() if a.text == "-" else a.text, "on": a.on},
                         "task": lambda: {"title": a.title, "due": a.due, "owner": a.owner, "on": a.on, "every": a.every},
                         "edit_task": lambda: dict({"ref": a.ref}, **{k: v for k, v in (("title", a.title), ("due", a.due), ("owner", a.owner), ("every", a.every), ("on", a.on)) if v is not None}),
                         "merge": lambda: {"keep": a.keep, "drop": a.drop}}.get(a.cmd, lambda: {"ref": a.ref})()]
