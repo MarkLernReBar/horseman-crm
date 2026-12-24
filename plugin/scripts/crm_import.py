@@ -484,7 +484,12 @@ def cmd_import(a, c, m):
     t_f = c.objects[o]["title"] if o not in HISTORY else None
     mail = next((f for f, d in c.objects[o]["fields"].items() if d["type"] == "email"), None) if t_f else None
     c.bulk = True
-    came, folds, again, part = {}, [], [], []  # the line that made or first met each record; rows that went into one; links left out
+    came, folds, again, apart, part = {}, [], [], [], []  # the line that made or first met each record; rows that went into one, or only share its name; links left out
+    newest, touched, says_last = {}, {}, "Last in touch, says the old system."
+    for x in c.acts.values() if any(t["field"] == "@last" for _, t in mp) else []:
+        if x["text"] == says_last and not x["deleted"]:
+            for i in x["on"]:
+                newest[i] = max(newest.get(i, ""), x["at"])
     seen = {x["src"] for x in list(c.tasks.values()) + list(c.acts.values()) if not x["deleted"]} if o in HISTORY else set()
     noted = {(i, x["text"]) for x in c.acts.values() if not x["deleted"] for i in x["on"]} if a.keep_going or any(t["field"] in ("@note", "@last") for _, t in mp) else set()
     if o == "activities":
@@ -492,7 +497,7 @@ def cmd_import(a, c, m):
             if not x["deleted"] and x["src"] == src:
                 seen |= {(x["text"], x["kind"], i, w) for i in x["on"] for w in (x["at"][:16], None)}
     for line, r in rows:
-        vals, at, ext, lost, says, last = {}, None, [], [], [], None
+        vals, at, ext, lost, says, last = {}, None, [], [], [], []
         if any(t["field"] == "@skip" and r[h] and (t["values"].get(r[h].lower()) if t.get("values") is not None else True) for h, t in mp):
             n["skipped"] += 1
             continue
@@ -508,7 +513,7 @@ def cmd_import(a, c, m):
             elif f == "@note":
                 says.append((h, plain(r[h])))
             elif f == "@last":
-                last = vs[0]
+                last.append(vs[0])
             elif f.startswith("@id:"):
                 ext += [f[4:] + ":" + x for x in vs]
             elif f == "on" and o in HISTORY:
@@ -545,16 +550,43 @@ def cmd_import(a, c, m):
             if not vals.get(t_f) and vals.get(mail):
                 vals[t_f] = m.as_list(vals[mail])[0]
                 noname += 1
+            began, dates = at, last
+            at, last = None, None
+            for k, v in [("last in touch", x) for x in dates] + [("began", began)]:
+                try:
+                    v = v and c.when(v)
+                except Err:
+                    if not a.keep_going:
+                        raise
+                    lost.append("%s: %s" % (k, v))
+                    unread[k] += 1
+                    v = None
+                if k == "began":
+                    at = v
+                else:
+                    last = max(last or "", v or "") or None
             i, what = c.run([{"do": "add", "object": o, "set": vals, "source": src, "at": at, "on_match": a.on_match,
                               "force": a.force, "create_links": a.create_links, "_past": True, "ext": ext}], quiet=True)[0]
             n[what] += 1
-            if what != "added":
-                (folds if i in came else again).append((line, i, came.get(i)) + weigh(c, m, o, a.on_match, set(vals)))
+            if what == "added":
+                c.fresh.add(i)
+                if c.split:
+                    j, by, was, now = c.split
+                    apart.append((line, i, came.get(j), by, vals[t_f], [(f, c.show(c.objects[o]["fields"][f], now[f]), c.show(c.objects[o]["fields"][f], was[f]), "kept apart") for f in by]))
+            else:
+                by, name, diff = weigh(c, m, o, a.on_match, set(vals), ext)
+                day = lambda t: str(c.local_day(t))
+                if last and i in newest and day(last) != day(newest[i]) and (i in came or last > newest[i]):
+                    diff.append(("last in touch",) + ((day(last), day(newest[i]), "replaced") if last > newest[i] else (day(newest[i]), day(last), "left out")))
+                elif last and i not in newest:
+                    diff.append(("last in touch", "", day(last), "filled in"))
+                if at and i in came and day(at) != day(c.recs[i]["created"]):
+                    diff.append(("began", day(c.recs[i]["created"]), day(at), "left out"))
+                (folds if i in came else again).append((line, i, came.get(i), by, name, diff))
             came.setdefault(i, line)
+            if last and last > newest.get(i, ""):
+                newest[i] = touched[i] = last  # the newest of the rows that became this record
             kinds = c.schema.get("activity_kinds") or ["note"]
-            if last and (i, "Last in touch, says the old system.") not in noted:
-                noted.add((i, "Last in touch, says the old system."))
-                c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": last, "_past": True, "force": True, "text": "Last in touch, says the old system."}], quiet=True)
             for h, x in says:
                 x = x if len(says) == 1 else "%s: %s" % (h, x)
                 if (i, x) not in noted:
@@ -568,11 +600,14 @@ def cmd_import(a, c, m):
                         "text": text}], quiet=True)
         except Err as x:
             bad.append((line, str(x)))
+    for i, at in touched.items():
+        kinds = c.schema.get("activity_kinds") or ["note"]
+        c.run([{"do": "log", "kind": "note" if "note" in kinds else kinds[0], "on": [i], "source": src, "at": at, "_past": True, "force": True, "text": says_last}], quiet=True)
     made = [x for x in c.notes if x.startswith("created ")]
     miss = [x for x in c.notes if " is missing " in x]
     print("%d rows: %d added, %d updated, %d already there, %d not imported" % (len(rows), n["added"], n["updated"], n["exists"], len(bad)))
-    if folds or any(x[-1] for x in again):
-        tell(a, c, m, o, folds, again)
+    if folds or apart or any(x[-1] for x in again):
+        tell(a, c, m, o, folds, again, apart)
     if part:
         print("%d %s are linked to only some of the records they were about; the rest aren't here, first is line %d: %s" % (len(part), o, part[0][0], part[0][1]))
     if n["skipped"]:
@@ -602,41 +637,51 @@ def cmd_import(a, c, m):
     print("saved %s (one undo reverses the whole import)" % tx if tx else "nothing to save")
 
 
-def weigh(c, m, o, mode, given):
+def weigh(c, m, o, mode, given, ext):
     """A row that met a record already here: what they matched on, the row's own name, and each detail where the two were not the same."""
-    _, by, old, new = c.met
+    _, by, old, new, ids = c.met
     fs, out = c.objects[o]["fields"], []
-    flat = lambda v: re.sub(r"\s+", " ", v).strip().casefold() if isinstance(v, str) else v
+    flat = lambda d, v: m.phone_key(v) if d["type"] == "phone" else re.sub(r"\s+", " ", v).strip().casefold() if isinstance(v, str) else v
     show = lambda d, v: "; ".join(x[2] if isinstance(x, tuple) else c.show(d, x) for x in m.as_list(v))
     given = {c.field(o, f)[0] for f in given}
     for f, v in new.items():
         if f not in given or v in (None, "", []):
             continue
         d, had = fs[f], old.get(f)
-        was, now = {flat(x) for x in m.as_list(had)}, {flat(x) for x in m.as_list(v)}
+        was, now = {flat(d, x) for x in m.as_list(had)}, {flat(d, x) for x in m.as_list(v)}
         if had in (None, "", []):
             out.append((f, "", show(d, v), "left out" if mode == "skip" else "filled in"))
         elif mode == "update" and was - now:
             out.append((f, show(d, v), show(d, had), "replaced"))
         elif mode != "update" and now - was:
-            out.append((f, show(d, had), show(d, [x for x in m.as_list(v) if flat(x) not in was]), "left out"))
+            out.append((f, show(d, had), show(d, [x for x in m.as_list(v) if flat(d, x) not in was]), "left out"))
+    for x in ext:
+        if x not in ids:
+            out.append((x.split(":")[0] + " id", "", x.split(":", 1)[1], "left out" if mode == "skip" else "added"))
     return by, show(fs[c.objects[o]["title"]], new.get(c.objects[o]["title"])), out
 
 
-def tell(a, c, m, o, folds, again):
+def tell(a, c, m, o, folds, again, apart):
     """Say which rows went into another record and what differed. All of it goes into a file; the worst of it is shown here."""
-    lost = lambda x: [d for d in x[-1] if d[3] != "filled in"]
+    new = ("filled in", "added")
+    lost = lambda x: [d for d in x[-1] if d[3] not in new and d[0] != "began"]  # two entries for one company never began on the same day
+    if apart:
+        print("%d rows share a name with an earlier row but not its %s, so each has its own record. If they are the same, merge them:" % (len(apart), " or ".join(dict.fromkeys(f for x in apart for f in x[3]))))
+        for line, i, at, by, name, diff in apart[:20]:
+            print("  line %d '%s' [%s], line %s: %s" % (line, name[:60], i, at, "; ".join("%s '%s', not '%s'" % (f, mine[:60], other[:60]) for f, mine, other, _ in diff)))
+        if len(apart) > 20:
+            print("  and %d more" % (len(apart) - 20))
     if folds:
         print("%d rows went into a record that an earlier row of this file had already made or matched; %d of them said something different" % (len(folds), sum(1 for x in folds if lost(x))))
     old = [x for x in again if lost(x)]
     if old:
         print("%d rows matched a record that was already in the CRM and said something different" % len(old))
-    rows = sorted(folds + [x for x in again if x[-1]], key=lambda x: x[0])
+    rows = sorted(folds + apart + [x for x in again if x[-1]], key=lambda x: x[0])
     first = sorted(folds, key=lambda x: not lost(x)) + old
     for line, i, at, by, name, diff in first[:20]:
         print("  line %d '%s' -> '%s'%s, same %s%s" % (line, name[:60], c.title(i)[:60], " (line %d)" % at if at else "", " and ".join(by), "" if diff else ": nothing different"))
         for f, kept, other, what in diff:
-            print("      %s: %s" % (f, "'%s' filled in" % other[:80] if what == "filled in" else "'%s' left out" % other[:80] + (", kept '%s'" % kept[:80] if kept else "") if what == "left out" else "now '%s', was '%s'" % (kept[:80], other[:80])))
+            print("      %s: %s" % (f, "'%s' %s" % (other[:80], what) if what in new else "'%s' left out" % other[:80] + (", kept '%s'" % kept[:80] if kept else "") if what == "left out" else "now '%s', was '%s'" % (kept[:80], other[:80])))
     out = os.path.join(c.root, "out", "import-%s-matched.csv" % re.sub(r"[^\w.-]+", "-", os.path.splitext(os.path.basename(a.file))[0]))
     try:
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -645,7 +690,7 @@ def tell(a, c, m, o, folds, again):
             w.writerow(["line", "row", "went into", "record id", "first seen on line", "matched on", "field", "what happened", "in the record", "the other value"])
             for line, i, at, by, name, diff in rows:
                 for d in diff or [("", "", "", "nothing different")]:
-                    w.writerow([m.csv_safe(str(x)) for x in (line, name, c.title(i), i, at or "", ", ".join(by), d[0], d[3], d[2] if d[3] == "filled in" else d[1], "" if d[3] == "filled in" else d[2])])
+                    w.writerow([m.csv_safe(str(x)) for x in (line, name, c.title(i), i, at or "", ", ".join(by), d[0], d[3], d[2] if d[3] in new else d[1], "" if d[3] in new else d[2])])
     except OSError as x:  # open in Excel, or a full disk: the import itself is not held up by its list
         return print("  the full list could not be written to %s (%s)%s" % (out, x.strerror or x, "; %d more are not shown here" % (len(first) - 20) if len(first) > 20 else ""))
     print("%severy one of them, with both values: %s" % ("  and %d more. " % (len(first) - 20) if len(first) > 20 else "", out))

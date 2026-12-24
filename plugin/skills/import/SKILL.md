@@ -43,7 +43,7 @@ is more complete.
    - `values` translates old options to new ones. Map every distinct value, and show the user the stage mapping:
      it is where meaning gets lost.
    - `@at` is when the record really began, so ages are right.
-   - `@last` is when they were last in touch, such as HubSpot's "Last Activity Date". Without it everyone who isn't in the notes looks quiet.
+   - `@last` is when they were last in touch, such as HubSpot's "Last Activity Date". Without it everyone who isn't in the notes looks quiet. When rows are merged, the newest date is kept.
    - `@note` keeps a column as a note on the record. Use it for Notes and Comments, and for facts with no field that they want kept.
    - `@skip` leaves a row out: `"Status": {"field": "@skip", "values": {"Unqualified": "yes"}}`. With no `values`, any cell with something in it does.
      Use it for the dead weight from step 2.
@@ -66,7 +66,10 @@ is more complete.
 7. **Say what was merged.** Rows that match an earlier row, or a record already here, go into it. The import names them, says what they matched on,
    and shows each detail that was filled in, left out or replaced, with the full list in `out/import-<file>-matched.csv`. The dry run shows the same, so read it then.
    Tell the user how many, and go through the ones with a different phone, owner or name. A detail worth keeping: `set` it or `log` it as a note.
-   Branches that share one web domain may really be separate companies: add those by hand with the domain left off, and put the row's own details on them.
+   Rows that share only a name are kept apart when their phone or place (city, state, address, zip) differs, and listed as such; merge the ones the user says are the same.
+   So map the phone and the city before importing companies: without them, two branches look like one.
+   After that a link by name alone fits both, and is refused. Link by old id, or by domain or email.
+   Branches that share one web domain do become one record: add those by hand with the domain left off, and put the row's own details on them.
    Check what was filled in on the first one too, since it may belong to the branch. Never call the import complete without this.
 8. **Prove it.** Compare counts and money totals per stage with the source, using `sql` and `pipeline --days 3650`,
    and show both side by side. Then run `check`: imports bring in duplicates. Offer to merge

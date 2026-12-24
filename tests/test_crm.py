@@ -360,6 +360,44 @@ class ImportBasics(Base):
         out = self.ok("import", "activities", f, "--map", self.write("m.json", json.dumps({"On": "on", "Text": "text"})))
         self.assertIn("1 activities are linked to only some of the records they were about; the rest aren't here, first is line 2: Gone Co", out)
 
+    def test_import_of_branches_and_dates(self):
+        s = load(self.sf)
+        s["objects"]["company"]["fields"].update(phone={"type": "phone"}, city={"type": "text"})
+        save(self.sf, s)
+        self.ok("schema", "apply", self.sf)
+        f = self.write("c.csv", "Id,Company,Phone,City,Last,Began\n1,Pell,212-555-0101,Troy,2025-01-03,2024-01-01\n2,Pell,1 (212) 555-0101,Troy,2025-12-05,2024-02-01\n"
+                       "3,Pell,518-555-0199,Utica,2025-11-01,2024-02-01\n4,Pell Inc,,Utica,2025-10-01,2024-02-01\n5,Oak,,NY,,\n6,Oak,,New York,,\n")
+        names = {"Company": "name", "Phone": "phone", "City": "city", "Last": "@last", "Began": "@at"}
+        last = "SELECT c.city, substr(a.at,1,10) d FROM company c JOIN activity_on x ON x.record_id=c.id JOIN activities a ON a.id=x.activity_id ORDER BY 1"
+        for mp in (names, dict(names, Id="@id:hubspot")):
+            m = self.write("m.json", json.dumps(mp))
+            out = self.ok("import", "company", f, "--map", m)
+            self.assertIn("6 rows: 3 added", out)
+            self.assertIn("1 rows share a name with an earlier row but not its phone or city", out)
+            self.assertIn("phone '5185550199', not '2125550101'; city 'Utica', not 'Troy'", out)
+            self.assertIn("last in touch: now '2025-12-05', was '2025-01-03'\n      began: '2024-02-01' left out, kept '2024-01-01'", out)
+            self.assertNotIn("      phone:", out)  # a leading 1 is not another number
+            self.assertEqual("hubspot id: '2' added" in out, "Id" in mp)
+            self.assertEqual(self.rows(last), [{"city": "Troy", "d": "2025-12-05"}, {"city": "Utica", "d": "2025-11-01"}])
+            self.assertIn("nothing to save", self.ok("import", "company", f, "--map", m))  # the same file again: each row finds its own
+            # moved since, so the file no longer fits: ask, and don't make a third one
+            if "Id" not in mp:
+                i = self.rows("SELECT id FROM company WHERE city='Utica'")[0]["id"]
+                self.ok("set", i, "city=Rome", "phone=315-555-0100")
+                out = self.ok("import", "company", f, "--map", m)
+                self.assertIn("0 added", out)
+                self.assertIn("possible duplicate", out)
+                self.ok("undo")
+            self.ok("undo")
+            self.assertEqual(self.rows("SELECT 1 FROM company"), [])
+
+    def test_import_takes_the_newest_of_two_last_dates(self):
+        f = self.write("c.csv", "Company,Emailed,Called\nPell,2025-06-01,2025-02-01\nOak,soon,2025-02-01\n")
+        m = self.write("m.json", json.dumps({"Company": "name", "Emailed": "@last", "Called": "@last"}))
+        self.assertIn("1 added", self.ok("import", "company", f, "--map", m, "--dry-run"))
+        self.assertIn("2 added", self.ok("import", "company", f, "--map", m, "--keep-going"))
+        self.assertEqual([x["d"] for x in self.rows("SELECT substr(at,1,10) d FROM activities WHERE text LIKE 'Last in%' ORDER BY 1")], ["2025-02-01", "2025-06-01"])
+
 
 class Team(Base):
     people = [{"id": "ana", "name": "Ana Ruiz", "email": "ana@us.com"}, {"id": "ben", "name": "Ben Cho"}]

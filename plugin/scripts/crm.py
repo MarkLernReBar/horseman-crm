@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.11.1"
+VERSION = "0.11.2"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -62,6 +62,19 @@ def norm_title(s):
     s = re.sub(r"[^\w\s]", " ", fold(s))
     t = re.sub(r"\s+", " ", CORP.sub(" ", s)).strip()
     return t or re.sub(r"\s+", " ", s).strip()
+
+
+PLACE = re.compile(r"(^|_)(city|town|suburb|state|province|county|country|zip|zipcode|postcode|postal|address|street|location)(_|$)")
+SHORT = {"street": "st", "avenue": "ave", "road": "rd", "boulevard": "blvd", "drive": "dr", "lane": "ln", "highway": "hwy", "suite": "ste", "saint": "st",
+         "north": "n", "south": "s", "east": "e", "west": "w"}
+
+
+def phone_key(v, ext=True):
+    """A phone number to compare by: +1 212 555 0100, 1-212-555-0100 and 212-555-0100 are one number."""
+    n, _, x = str(v).partition(" x")
+    n = re.sub(r"\D", "", n)
+    n = n[1:] if re.match(r"^1[2-9]\d{9}$", n) else n
+    return n + (" x" + x if ext and x else "")
 
 
 def new_id(prefix):
@@ -533,6 +546,7 @@ class Crm:
         self.recs, self.acts, self.tasks, self.changes = {}, {}, {}, []
         self.redirect, self.bad, self.txs, self.purged = {}, [], {}, set()
         self.uniq, self.titles, self.out, self.last_t, self.unfit = {}, {}, [], "", {}
+        self.fresh = set()  # what the import now running has added
         self.live, self.notes = False, []
         self.by_src, self.bulk = None, False
         self.ran = set()
@@ -1138,6 +1152,26 @@ class Crm:
         fs, sf = self.objects[o]["fields"], self.stage_of[o]
         return any((d.get("unique") or (sf and d["type"] == "link" and not d.get("many"))) and a.get(f) and b.get(f) and a[f] != b[f] for f, d in fs.items())
 
+    def elsewhere(self, o, a, b):
+        """The fields that say two records of one name are in two places: another phone number, another town."""
+        def place(v):
+            w = " ".join(SHORT.get(x, x) for x in re.sub(r"[^\w\s]", " ", fold(v)).split())
+            return w[:5] if re.match(r"^\d{5} \d{4}$", w) else w
+        out = []
+        for f, d in self.objects[o]["fields"].items():
+            if d["type"] == "phone":
+                x, y = [{phone_key(v, False) for v in as_list(r.get(f))} for r in (a, b)]
+                differ = x and y and not x & y
+            elif d["type"] in ("text", "choice") and PLACE.search(f):
+                x, y = [{place(v) for v in as_list(r.get(f))} - {""} for r in (a, b)]
+                # "NY" may be "New York", and "12 Main St" may be "12 Main Street, Suite 4"
+                differ = x and y and not any(u == v or (u + " ").startswith(v + " ") or (v + " ").startswith(u + " ") or (len(u) < 4) != (len(v) < 4) for u in x for v in y)
+            else:
+                continue
+            if differ:
+                out.append(f)
+        return out
+
     def _create_link(self, o, text, src):
         i = new_id(o)
         vals = {self.objects[o]["title"]: text}
@@ -1306,10 +1340,13 @@ class Crm:
             ids = list(dict.fromkeys(h[0] for h in hits))
             mode = op.get("on_match", "error")
             if not ids and op.get("_past") and src and mode != "error" and flat.get(ob["title"]) and not force and not ob.get("allow_same_name"):
-                # the same name earlier in the same file: the same record, so it is filled in like any other match
-                ids = [i for i in self.titles.get((o, norm_title(flat[ob["title"]])), []) if self.recs[i]["src"] == src and not self.apart(o, flat, self.recs[i]["f"])][:1]
+                # the same name earlier in the same file: the same record, unless its phone or place says it is another one
+                ids = [i for i in self.titles.get((o, norm_title(flat[ob["title"]])), []) if self.recs[i]["src"] == src
+                       and not self.apart(o, flat, self.recs[i]["f"]) and not self.elsewhere(o, flat, self.recs[i]["f"])]
+                ids = sorted(ids, key=lambda i: -sum(1 for f, v in flat.items() if v not in (None, "", []) and self.recs[i]["f"].get(f) == v))[:1]
                 hits = [(i, ob["title"], None) for i in ids]
-            self.met = (ids[0], list(dict.fromkeys(h[1] for h in hits)), dict(self.recs[ids[0]]["f"]), flat) if len(ids) == 1 else None
+            self.met = (ids[0], list(dict.fromkeys(h[1] for h in hits)), dict(self.recs[ids[0]]["f"]), flat, list(self.recs[ids[0]]["ext"])) if len(ids) == 1 else None
+            self.split = None
             if ids:
                 if len(ids) == 1 and mode == "skip":
                     return ids[0], "exists"
@@ -1331,7 +1368,11 @@ class Crm:
                 dup = []
                 for i in self.titles.get((o, norm_title(t)), []):
                     if not self.apart(o, flat, self.recs[i]["f"]):
-                        dup.append(i)
+                        by = i in self.fresh and mode != "error" and self.elsewhere(o, flat, self.recs[i]["f"])
+                        if by:  # two branches in one file: a duplicate is easier to put right than a wrong merge
+                            self.split = self.split or (i, by, dict(self.recs[i]["f"]), flat)
+                        else:
+                            dup.append(i)
                 if dup:
                     raise Blocked("possible duplicate of:\n  %s\nUpdate that record, or force it if this really is a different %s." % (
                         "\n  ".join(self.describe(i) for i in dup[:5]), o))
