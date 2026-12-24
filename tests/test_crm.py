@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s tests"""
-import contextlib, csv, glob, importlib.util, io, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+import contextlib, csv, glob, importlib.util, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, unittest
 from unittest import mock
 from datetime import date, timedelta
 
