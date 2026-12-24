@@ -1,5 +1,5 @@
 """Run: python3 -m unittest discover -s tests"""
-import contextlib, csv, glob, importlib.util, io, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+import contextlib, csv, glob, importlib.util, io, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, unittest
 from unittest import mock
 from datetime import date, timedelta
 
@@ -374,7 +374,9 @@ class ImportBasics(Base):
             out = self.ok("import", "company", f, "--map", m)
             # two ids in the old system are two records, unless the phone says they are one; a town alone doesn't
             self.assertIn("6 rows: %d added" % (5 if "Id" in mp else 3), out)
-            self.assertIn("%d rows share a name with an earlier row but not its phone or city" % (2 if "Id" in mp else 1), out)
+            self.assertIn("1 rows share a name with an earlier row but not its phone or city", out)
+            # two ids and nothing but NY and New York: offered, with a word of warning
+            self.assertEqual(bool(re.search(r"nearly empty.*\n  line 7 'Oak'.*LOOK: only the name speaks for one", out)), "Id" in mp)
             self.assertIn("phone '5185550199', not '2125550101'; city 'Utica', not 'Troy'", out)
             self.assertIn("last in touch: now '2025-12-05', was '2025-01-03'\n      began: '2024-02-01' left out, kept '2024-01-01'", out)
             self.assertIn("so they may be two", out)

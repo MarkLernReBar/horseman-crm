@@ -32,6 +32,7 @@ class Checked(Base):
         self.assertIn("'12.500' is read as 12500 (1 like it)", out)
         self.imp("deal", 'Name,Amount\nF,12.500\nG,"$1,200"\n', m)
         self.assertEqual(self.rows("SELECT name, amount FROM deal WHERE name > 'C' ORDER BY 1"), [{"name": "D", "amount": 12500}, {"name": "E", "amount": 1250}, {"name": "F", "amount": 12.5}, {"name": "G", "amount": 1200}])
+        self.assertIn("read as 12500", self.imp("deal", 'Name,Amount\nK,12.500\nL,1.200.000\n', m, "--dry-run"))
         self.imp("deal", 'Name,Amount\nH,12.500\nI,"1.250,00"\nJ,"$1,200"\n', m, code=2)  # they contradict each other
 
     def test_a_nearly_empty_twin_is_offered(self):
@@ -50,10 +51,35 @@ class Checked(Base):
         self.ok("undo")
         self.assertEqual(self.rows("SELECT count(*) n FROM company"), [{"n": 9}])
 
+    def test_what_an_old_crm_fills_in_by_itself_is_no_detail(self):
+        """HubSpot gives every company a count of decision makers and a traffic source, so no row of a real export is empty."""
+        self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(
+            phone={"type": "phone"}, city={"type": "text"}, state={"type": "text"}, linkedin_page={"type": "url"}, decision_makers={"type": "number"}, traffic={"type": "text"}, units={"type": "number"}))
+        m = {"Record ID": "@id:hubspot", "Company name": "name", "Web": "domain", "Phone": "phone", "City": "city", "State": "state", "Makers": "decision_makers", "Source": "traffic", "Units": "units"}
+        out = self.imp("company", "Record ID,Company name,Web,Phone,City,State,Makers,Source,Units\n"
+                       "1,Oak,oak.example,212-555-0101,Troy,NY,1,Organic Search,\n2,Oak,,,,,0,Offline Sources,\n"
+                       "3,Elm,elm.example,,Rome,NY,2,Direct Traffic,99\n4,Elm,,,,New York,0,Offline Sources,3\n"
+                       "5,Ash,ash.example,,,,0,Offline Sources,\n6,Ash,,,Troy,,1,Direct Traffic,\n"
+                       "7,Fir,fir.example,,Troy,NY,0,Offline Sources,\n8,Fir,,,,,0,Offline Sources,\n9,Fir,,,,,1,Offline Sources,\n"
+                       "10,Yew,yew.example,,Troy,NY,0,Offline Sources,\n11,Yew,,,Utica,,0,Offline Sources,\n", m)
+        self.assertIn("5 rows share a name with an earlier row, and one of the two is nearly empty", out)
+        near = out.split("nearly empty:")[1].split("may be two")[0]
+        self.assertRegex(near, r"line 3 'Oak'.*LOOK: traffic 'Offline Sources', not 'Organic Search'\n")
+        self.assertRegex(near, r"line 5 'Elm'.*LOOK: .*units '3', not '99'")
+        self.assertRegex(near, r"line 7 'Ash'.*LOOK: only the name speaks for one")
+        self.assertRegex(near, r"line 9 'Fir'.*LOOK: 3 records have this name")
+        self.assertRegex(out, r"1 rows share a name with an earlier row but not its city.*\n  line 12 'Yew'")
+        self.ok("batch", self.d + "/out/import-x-merge-nearly-empty.json")
+        self.assertEqual(self.rows("SELECT name, count(*) n FROM company GROUP BY 1 ORDER BY 1"), [{"name": "Ash", "n": 1}, {"name": "Elm", "n": 1}, {"name": "Fir", "n": 1}, {"name": "Oak", "n": 1}, {"name": "Yew", "n": 2}])
+        self.assertIn("units: 3", " ".join(x["text"] for x in self.rows("SELECT text FROM activities")))
+        self.ok("undo")
+        self.assertEqual(self.rows("SELECT count(*) n FROM company"), [{"n": 11}])
+
     def test_a_number_an_older_version_ran_together(self):
         self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(phone={"type": "phone"}))
         self.ok("add", "company", "name=Oak", "phone=21255501011", "domain=oak.example"), self.ok("add", "company", "name=Elm", "phone=2125550102", "domain=elm.example")
         out = self.imp("company", "Name,Web,Phone\nOak,oak.example,212-555-0101 press 1\nElm,elm.example,212-555-0102 press 2\n", {"Name": "name", "Web": "domain", "Phone": "phone"}, "--keep-going")
+        self.assertIn('phone="212-555-0101"', out)
         self.assertRegex(out, r"(?s)1 phone numbers in the CRM have something else.*'Oak' .*21255501011; line 2 says '212-555-0101 press 1'")
 
     def test_addresses_in_a_note_stay(self):
