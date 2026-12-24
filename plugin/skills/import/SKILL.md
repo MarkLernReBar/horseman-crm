@@ -61,6 +61,7 @@ theirs. For more than a few hundred records an export file is more complete than
    a companies file is coming.
 5. **Try.** Add `--dry-run`. Read every reason for rows not imported and fix the map or the schema. Don't force past them.
    For the few that are left ("TBD" as a price), `--keep-going` keeps what couldn't be read as a note on the record.
+   It also names phone numbers that an older version ran together with "press 1": `set` those right.
 6. **Import**, one object at a time. A matching email, domain or other unique value fills only the empty fields
    (`--on-match update` overwrites instead) and adds to fields that hold several, so a second contact or phone is kept. One `undo` reverses a whole import.
    With no last-contact date in the file, "gone quiet" counts from when the record began. Tell them.
@@ -69,11 +70,13 @@ theirs. For more than a few hundred records an export file is more complete than
    It also counts what the map or the design had no room for. Fix the map for those that matter and run the dry run again.
    Tell the user how many, and go through the ones with a different phone, owner or name. A detail worth keeping: `set` or `log` it.
    Rows that share only a name are kept apart when their phone or place (city, state, address, zip) differs, or when the old system gave them
-   two ids and no phone or email says they are one. Two deals with two ids are always two. They come in two lists:
+   two ids and no phone or email says they are one. Two deals with two ids are always two. They come in three lists:
    - **Probably the same**: the same town, address or zip, and only the phone or the old id differs. Show these first and ask for one yes to all of them.
      The import wrote the merges to `out/import-<file>-merge.json`. After the yes, take out the lines they said no to and run `crm.py batch` on it.
      Each merge keeps what the dropped row said differently in a note, and one `undo` reverses the batch.
      Never run it before the yes. A dry run writes no such file.
+   - **One of the two is nearly empty**: nothing in them disagrees, and only one has details. Old CRMs are full of these. Show them, say that they fit but nothing proves it,
+     and ask for one yes. Its file is `out/import-<file>-merge-nearly-empty.json`, used the same way.
    - **May be two**: branches, or two businesses with one name. Leave them unless the user says otherwise; then `merge <keep> <drop> --note`.
    So map the ids, the phone and the city: without them, two branches look like one. A link by name alone then fits both, and is refused:
    link by old id, which the draft does, or by domain or email.

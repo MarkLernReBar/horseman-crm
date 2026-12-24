@@ -1166,6 +1166,20 @@ class Handoff(Base):
     def call(self, **k):
         return {"id": "ichabod:call_31", "kind": "call", "at": "2026-01-02T15:00:00-05:00", "text": "Agreed 40 trucks", **k}
 
+    def test_a_promise_kept_here_is_ticked_off_there(self):
+        self.give(self.deal(tasks=[{"id": "fathom:8841/36fc", "title": "Send the one-pager", "due": "2026-01-09"}]))
+        self.take()
+        self.ok("task", "Our own", "--on", self.id)
+        out = lambda: json.loads(self.ok("handoff", "out"))["deals"][0].get("tasks")
+        self.assertNotIn("done", out()[0])
+        self.ok("done", "Send the one-pager"), self.ok("done", "Our own")
+        got = out()
+        self.assertEqual([(x["id"], x["title"]) for x in got], [("fathom:8841/36fc", "Send the one-pager")])
+        self.assertRegex(got[0]["done"], r"^\d{4}-\d\d-\d\d$")
+        self.ok("undo"), self.ok("undo")
+        self.batch({"do": "done", "ref": "Send the one-pager", "at": "2026-01-10"})
+        self.assertEqual([x["title"] for x in out()], ["Our own"])  # long ago
+
     def test_out(self):
         self.ok("log", "demo", "Showed it", "--on", self.id, "--at", "2026-01-05")
         self.ok("task", "Send quote", "--due", "2026-01-09", "--on", self.id)

@@ -170,14 +170,17 @@ class Deals:
             used.add(i)
             kind = y["kind"] if y["kind"] in ("call", "email", "meeting", "note") else "meeting" if MET.search(y["kind"]) else "note"
             log.append({"id": i, "kind": kind, "at": moment(c, m, y["at"]), "text": y["text"] if kind == y["kind"] else "%s: %s" % (y["kind"].capitalize(), y["text"])})
-        for t in sorted({t["id"]: t for i in near for t in self.todo.get(i, []) if not t["deleted"] and not t["done"]}.values(), key=lambda t: (t["due"] or "9", t["id"])):
+        theirs = lambda t: t["src"] and ENTRY.match(t["src"]) and t["src"] not in self.set_by
+        # finished ones go back only to where they came from, for a month: there they still wait for a tick
+        news = lambda t: not t["done"] or theirs(t) and c.ago(t["done"]) <= 30
+        for t in sorted({t["id"]: t for i in near for t in self.todo.get(i, []) if not t["deleted"] and news(t)}.values(), key=lambda t: (t["due"] or "9", t["id"])):
             if c.left_alone([z for z in t["on"] if z != r["id"]], False):
-                self.held.append(t["title"])  # "Write to Dana" is not for another program to act on
+                self.held += [t["title"]] * (not t["done"])  # "Write to Dana" is not for another program to act on
                 continue
-            i = t["src"] if t["src"] and ENTRY.match(t["src"]) and t["src"] not in self.set_by and t["src"] not in used else "horseman:" + t["id"]
+            i = t["src"] if theirs(t) and t["src"] not in used else "horseman:" + t["id"]
             used.add(i)
             own = self.owner(t["owner"])[0] if t["owner"] else None
-            tasks.append({k: v for k, v in (("id", i), ("title", t["title"]), ("due", t["due"]), ("owner", own)) if v})
+            tasks.append({k: v for k, v in (("id", i), ("title", t["title"]), ("due", t["due"]), ("owner", own), ("done", t["done"] and str(c.local_day(t["done"])))) if v})
         for k, v in (("log", log), ("tasks", tasks)):
             if v:
                 x[k] = v
