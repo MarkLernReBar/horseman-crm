@@ -37,7 +37,7 @@ Follow `${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md` for finding the folder. Rules
 - `if`: fields that must hold: a value, `>=50000`, `!=lost`, `set`, `empty`. All must be true.
 - `then`: any of `task` (with `in_days`, `owner`), `set`, `add` (`{"object","set"}`). `{title}`, `{today}` and `{field}` are filled in.
 
-Rules never set off other rules. The first four kinds run the moment it happens. `date` and `quiet_days` wait for `crm.py tick`, which runs
+Rules never set off other rules. The first four kinds run the moment it happens, on the live page too. `date` and `quiet_days` wait for `crm.py tick`, which runs
 with the brief and autopilot, and fires each one once. For a stage that always makes one task, `on_enter` on the stage is simpler, and fills in `{title}` and `{field}` too.
 A rule can't send, post or pay: it makes a task, and a person or a play does the rest.
 

@@ -35,7 +35,7 @@ an artifact with a database here, say so and keep the CRM in a folder.
 crm.py cloud in <the files> --dir ./crm --slug <artifact id>
 ```
 
-It creates the folder if there isn't one, or adds what is new if there is. It then runs the CRM's rules on changes people made on the page. Lines marked
+It creates the folder if there isn't one, or adds what is new if there is. It then runs the CRM's rules on any change from the page that hasn't had them, such as one made on a page published before 0.11.0. Lines marked
 **WAITING FOR YOU** were typed there without Claude: file each properly, then `delete` it.
 
 **Work** in that folder as usual (`${CLAUDE_PLUGIN_ROOT}/skills/crm/SKILL.md`).
@@ -60,8 +60,8 @@ so each change has a name on it; the page asks each person once who they are. Ev
 
 ## What the page can't do
 
-Rules, formulas and views run here, not on the page: rules catch up the next time you go down, and calculated values are as of the last time you went up. Stage requirements,
-duplicates and follow-up tasks do work on the page. Say this if it matters to what they are doing.
+Formulas and views run here, not on the page: calculated values are as of the last time you went up. Rules that wait for a date or a silence run with `tick`, here. Rules that answer a change, stage requirements,
+duplicates and follow-up tasks do work on the page, at once. Say this if it matters to what they are doing.
 
 After `purge`, go up straight away: it rewrites the page's history without that person. Do it before telling them it is done.
 

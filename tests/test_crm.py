@@ -1,5 +1,6 @@
 """Run: python3 -m unittest discover -s tests"""
 import csv, glob, importlib.util, json, os, shutil, sqlite3, subprocess, sys, tempfile, unittest
+from unittest import mock
 from datetime import date, timedelta
 
 ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "plugin")
@@ -93,6 +94,11 @@ class Records(Base):
     def test_batch_is_all_or_nothing(self):
         self.no(2, "batch", stdin=json.dumps([{"do": "add", "object": "company", "set": {"name": "X"}}, {"do": "set", "ref": "nope", "set": {"a": 1}}]))
         self.assertEqual(self.rows("SELECT count(*) n FROM company")[0]["n"], 0)
+
+    def test_first_people_join_a_crm_of_one(self):
+        self.assertIn("applied", self.edit_schema(lambda s: s.update(people=[{"id": "ana", "name": "Ana Li", "email": ["ana@x.com", "ana@home.com"]}, {"id": "bo", "name": "Bo"}])))
+        self.ok("add", "company", "name=A", "--as", "ana@home.com")
+        self.assertEqual(self.rows("SELECT created_by FROM company"), [{"created_by": "ana"}])
 
     def test_duplicates(self):
         self.seed()
@@ -363,6 +369,29 @@ class Team(Base):
         self.ok("add", "company", "name=B", "--as", "ana")
         self.assertEqual(self.rows("SELECT count(*) n FROM company")[0]["n"], 2)
         self.assertIn("UNREADABLE LOG LINE (2)", self.ok("check"))
+
+    def test_a_full_disk_keeps_nothing_of_the_change(self):
+        self.ok("add", "company", "name=A", "--as", "ana")
+        p = self.d + "/log/ana.jsonl"
+        before, c = read(p), crm.Crm(self.d, "ana")
+        c.run([{"do": "add", "object": "company", "set": {"name": "B"}}, {"do": "task", "title": "x"}])
+        with mock.patch.object(crm.os, "fsync", side_effect=OSError(28, "No space left on device")), self.assertRaisesRegex(crm.CrmError, "nothing was saved"):
+            c.commit()
+        self.assertEqual(read(p), before)
+
+    def test_a_note_can_be_piped_in(self):
+        self.ok("add", "company", "name=A", "--as", "ana")
+        self.ok("log", "note", "-", "--on", "A", "--as", "ana", stdin="It's \"$5\" `each`")
+        self.assertEqual(self.rows("SELECT text FROM activities"), [{"text": "It's \"$5\" `each`"}])
+
+    def test_joins_stay_fast_in_a_large_crm(self):
+        """Without an index the starter dashboard took minutes at 50,000 activities."""
+        db = crm.Crm(self.d, "ana").db()
+        for q in ("activities a, activity_on x, records r WHERE x.activity_id=a.id AND r.id=x.record_id", "tasks t, task_on x WHERE x.task_id=t.id", "company c, deal d WHERE d.company=c.id",
+                  "records r, activity_on x WHERE x.record_id=r.id", "records r, links l WHERE l.to_id=r.id", "records r, changes h WHERE h.record_id=r.id"):
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN SELECT * FROM " + q)]
+            self.assertEqual(sum(x.startswith("SCAN") for x in plan), 1, plan)
+            self.assertFalse(any("AUTOMATIC" in x for x in plan), plan)
 
 
 class Agentic(Base):

@@ -95,6 +95,82 @@ class Agree(Base):
         self.assertEqual(self.rows("SELECT text FROM activities WHERE text='wrong'"), [])
         self.assertIn("1 problem", self.ok("check"))  # only the company it was left without
 
+    def test_page_reads_typed_values_as_the_script_does(self):
+        """"12,50" once became 1250 on the page, and an extension became part of the phone number."""
+        typed = {"money": ["1200", "1,200", "12,50", "1.234,56", "1.234.567", "(500)", "500-", "5k", "1.5m", "2bn", "3mm", "$1,200", "1 200", "1'200", "USD 500", "\u20ac50", "\u22125", ".5", "abc", "1e5", "--5", "1,234,567.89"],
+                 "number": ["12,50", "5%", "$5", "1.234,56"], "phone": ["555-123-4567", "(555) 123-4567 x12", "555 123 4567 ext. 9", "0044 20 7946 0958", "+44 20 7946 0958", "1 555 123 4567", "1234"],
+                 "email": ["A@B.com", "mailto:x@y.co", "a@b"], "domain": ["https://www.Acme.com/x?y", "a@acme.com", "acme"], "url": ["acme.com", "javascript:alert(1)", "a b"], "bool": ["yes", "0", "maybe"],
+                 "date": ["2026-2-3", "2026/02/03", "12/24/2026", "3/4/2027", "24.12.2026", "Dec 24, 2026", "24 Dec 2026", "+2w", "2026-02-30", "Tuesday, Dec 1 2026", "1st Jan 2027", "next friday"],
+                 "datetime": ["2026-12-24 10:00", "2026-07-01 09:00", "2026-12-24T10:00:00Z", "2026-12-24T10:00:00-0500", "12/24/2026 3:15 PM", "2026-12-24"], "person": ["Ana", "ana li", "ANA@home.com", "zed"]}
+        for order in (None, "mdy", "dmy"):
+            def alter(s):
+                s.update(phone_prefix="+1", people=[{"id": "ana", "name": "Ana Li", "email": ["ana@x.com", "ana@home.com"]}])
+                if order:
+                    s["date_order"] = order
+            self.edit_schema(alter)
+            c = crm.Crm(self.d)
+            r = subprocess.run(["node", "-e", """const H=require(%s),x=JSON.parse(require('fs').readFileSync(0)),s=H.replay(x.s,[]),o={};
+for(const t in x.v)o[t]=x.v[t].map(v=>{try{return H.coerce(s,{type:t},v)}catch(e){if(!(e instanceof H.Stop))throw e;return null}});console.log(JSON.stringify(o))""" % json.dumps(CORE)],
+                               input=json.dumps({"s": c.schema, "v": typed}), capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = json.loads(r.stdout)
+            for t, vs in typed.items():
+                for v, page in zip(vs, got[t]):
+                    try:
+                        want = c.coerce_one({"type": t}, v)
+                    except ValueError:
+                        want = None
+                    self.assertEqual(page, want, (order, t, v))
+
+    def test_rules_do_the_same_on_the_page(self):
+        rules = [
+            {"name": "kick", "when": {"object": "deal", "enters": "won"}, "then": [{"task": "Kickoff {company}", "in_days": 1}, {"add": {"object": "contact", "set": {"name": "Owner of {title}", "company": "{company}"}}}]},
+            {"name": "big", "when": {"object": "deal", "changed": "amount"}, "if": {"amount": ">=1000", "stage": "!=lost"}, "then": [{"task": "Check {title}"}, {"set": {"problem": "big {title}"}}]},
+            {"name": "small", "when": {"object": "deal", "changed": "amount"}, "if": {"amount": "<1000"}, "then": [{"set": {"problem": ""}}]},
+            {"name": "new", "when": {"object": "company", "created": True}, "then": [{"task": "Say hi to {title}"}, {"set": {"size": 7}}]},
+            {"name": "called", "when": {"object": "deal", "logged": "call"}, "if": {"stage_kind": "open", "problem": "set"}, "then": [{"set": {"close_date": "+30d"}}]},
+            {"name": "late", "when": {"object": "deal", "changed": "close_date"}, "if": {"close_date": ">2027-01-01"}, "then": [{"task": "Late {close_date}"}]},
+            {"name": "blocked", "when": {"object": "deal", "changed": "close_date"}, "then": [{"set": {"stage": "lost"}}]},
+            {"name": "same", "when": {"object": "deal", "logged": "call"}, "then": [{"add": {"object": "company", "set": {"name": "Z", "domain": "z.com"}}}]},
+            {"name": "waits", "when": {"object": "deal", "quiet_days": 3}, "then": [{"task": "never"}]}]
+        self.edit_schema(lambda s: s.update(rules=rules))
+        schema, ran = crm.Crm(self.d).schema, 0
+
+        def shape(c):
+            nm = lambda v: [nm(x) for x in v] if isinstance(v, list) else c.title(v) if v in c.recs else v
+            return (sorted(json.dumps([r["o"], {k: nm(v) for k, v in r["f"].items()}], sort_keys=True) for r in c.recs.values() if not r["deleted"]),
+                    sorted([t["title"], t["due"], t["owner"], sorted(map(c.title, t["on"]))] for t in c.tasks.values()))
+        for seed in range(25):
+            R, ops = random.Random(seed), []
+            for n in range(12):
+                i = R.randrange(4)
+                ops.append(R.choice([
+                    [{"do": "add", "object": "company", "set": {"name": "C%d" % i, "domain": "c%d.com" % i}}],
+                    [{"do": "add", "object": "deal", "as": "d", "set": {"name": "D%d" % i, "amount": R.choice([5, 1000, 5000.5])}}, {"do": "log", "kind": "call", "text": "x%d" % n, "on": ["$d"]}],
+                    [{"do": "set", "ref": "D%d" % i, "set": {"amount": R.choice([1, 999, 1000, "5k", ""]), "company": R.choice(["C%d" % R.randrange(4), ""])}}],
+                    [{"do": "set", "ref": "D%d" % i, "set": {"stage": R.choice(["evaluating", "won", "lost"]), "close_date": R.choice(["2026-12-30", "2027-02-01"])}}],
+                    [{"do": "log", "kind": "call", "text": "y%d" % n, "on": ["D%d" % i]}]]))
+            made = node(schema, [], ops)
+            roots = [os.path.join(self.tmp, "%s%d" % (k, seed)) for k in ("page", "script")]
+            for r in roots:
+                os.makedirs(r + "/log")
+                save(r + "/crm.json", schema)
+            save(roots[0] + "/log/me.jsonl", "".join(json.dumps(e) + "\n" for e in made["events"]))
+            stopped = []
+            for op in ops:
+                c = crm.Crm(roots[1])
+                try:
+                    c.run(op)
+                    c.commit()
+                except crm.CrmError:
+                    stopped.append(op)
+            page, script = map(crm.Crm, roots)
+            self.assertEqual([op for op, m in zip(ops, made["made"]) if "stop" in m], stopped, seed)
+            self.assertEqual(shape(page), shape(script), seed)
+            self.assertEqual(page.catch_up(), 0)  # and the script doesn't run them again
+            ran += sum(str(e.get("src")).startswith("rule:") for e in made["events"])
+        self.assertGreater(ran, 150)
+
 
 class FakeDb:
     """What the database tools would do with the files the script prepares."""
@@ -181,6 +257,19 @@ class Cloud(Base):
         self.d = os.path.join(self.tmp, "new")
         self.ok("cloud", "in", *db.dump(self.tmp))
         self.assertEqual(self.rows("SELECT count(*) n, sum(fit='poor') p, max(size) m FROM company"), [{"n": 4000, "p": crm.part("cloud").PACK_AT + 5, "m": 3999}])
+
+    def test_more_calculated_values_than_the_page_holds(self):
+        self.ok("add", "company", "name=Acme")
+        self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(long={"type": "formula", "sql": "name || name"}))
+        self.batch(*[{"do": "add", "object": "company", "set": {"name": "Company %d" % i}} for i in range(5)])
+        cloud, c = crm.part("cloud"), crm.Crm(self.d)
+        was, cloud.PART = cloud.PART, 10
+        ids, cloud.META = cloud.META, cloud.META[:6]
+        try:
+            _, batches, _ = cloud.push(crm, self.d, c, os.path.join(self.tmp, "out"))
+        finally:
+            cloud.PART, cloud.META = was, ids
+        self.assertIn("meta/computed", [x["path"] for b in batches for x in b])
 
     def test_purge_reaches_the_page(self):
         db = FakeDb()

@@ -366,22 +366,83 @@
   }
 
   // ---- values
+  const MONTHS = 'january february march april may june july august september october november december'.split(' ')
+  function ymd(y, m, d, v) {
+    const x = String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')
+    if (!realDay(x)) throw new Stop("'" + v + "' is not a real date")
+    return x
+  }
+  // reads what parse_date() in scripts/crm.py reads, the same way
   function parseDate(s, v) {
-    const x = String(v).trim().toLowerCase(),
-      t = today(s)
-    if (x in { today: 1, tomorrow: 1, yesterday: 1 }) return plus(t, { today: 0, tomorrow: 1, yesterday: -1 }[x])
+    let x = String(v).trim().toLowerCase()
+    const t = today(s)
+    if (['today', 'tomorrow', 'yesterday'].includes(x)) return plus(t, { today: 0, tomorrow: 1, yesterday: -1 }[x])
     let m = x.match(/^([+-]\d+)\s*(d|w|m)?$/)
-    if (m) return plus(t, m[1] * { d: 1, w: 7, m: 30 }[m[2] || 'd'])
-    m = x.match(/^(\d{4})-(\d\d)-(\d\d)(?:[t ].*)?$/)
     if (m) {
-      const d = m[1] + '-' + m[2] + '-' + m[3]
-      if (!isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d) return d
+      const n = m[1] * { d: 1, w: 7, m: 30 }[m[2] || 'd']
+      if (Math.abs(n) > 7e5) throw new Stop("'" + v + "' is too far away")
+      return plus(t, n)
     }
+    m = x.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[t ].*)?$/)
+    if (m) return ymd(+m[1], +m[2], +m[3], v)
+    m = x.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:[t, ].*)?$/)
+    if (m) {
+      const a = +m[1],
+        b = +m[2],
+        y = +m[3] + (+m[3] > 99 ? 0 : +m[3] < 70 ? 2000 : 1900)
+      let order = s.schema.date_order
+      if (order !== 'mdy' && order !== 'dmy') {
+        if (a > 12) order = 'dmy'
+        else if (b > 12 || a === b) order = 'mdy'
+        else throw new Stop("'" + v + "' could be two dates; write it like 2027-03-04")
+      }
+      return order === 'mdy' ? ymd(y, a, b, v) : ymd(y, b, a, v)
+    }
+    x = x
+      .replace(/(\d)(st|nd|rd|th)\b/g, '$1')
+      .replace(/^(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?,?\s+/, '')
+      .replace(/(\d{4})[, ]+(at )?\d{1,2}:\d{2}.*$/, '$1')
+      .replace(/\./g, '')
+    const month = (w) => MONTHS.findIndex((n) => w === n || w === n.slice(0, 3)) + 1
+    m = x.match(/^([a-z]+) +(\d{1,2}),? +(\d{4})$/)
+    if (m && month(m[1])) return ymd(+m[3], month(m[1]), +m[2], v)
+    m = x.match(/^(\d{1,2})[ -]+([a-z]+)[ -]+(\d{4})$/)
+    if (m && month(m[2])) return ymd(+m[3], month(m[2]), +m[1], v)
     throw new Stop("'" + v + "' is not a date I can read")
   }
+  // a time of day in the CRM's own zone, as UTC
+  function toUtc(s, day, h, mi, sec) {
+    const o = { hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: calendar(s).resolvedOptions().timeZone },
+      f = new Intl.DateTimeFormat('en-US', o),
+      want = Date.parse(day + 'T' + [h, mi, sec].map((x) => String(x).padStart(2, '0')).join(':') + 'Z'),
+      off = (ms) => {
+        const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]))
+        return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - ms
+      }
+    return new Date(want - off(want - off(want))).toISOString().replace('Z', '000Z')
+  }
+  // a date stays a date; a time becomes UTC. The same as parse_when() in scripts/crm.py.
   function when(s, v) {
     const x = String(v).trim()
-    return /^\d{4}-\d\d-\d\dT\d\d:\d\d.*(Z|[+-]\d\d:\d\d)$/.test(x) ? new Date(x).toISOString().replace('Z', '000Z') : parseDate(s, x)
+    if (x.toLowerCase() === 'now') return new Date().toISOString().replace('Z', '000Z')
+    let m = x.match(/^(\d{4}-\d\d-\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s*(Z|[+-]\d\d:?\d\d)?$/i)
+    if (m && +m[2] < 24 && +m[3] < 60 && +(m[4] || 0) < 60) {
+      const day = parseDate(s, m[1]),
+        z = m[5]
+      return !z ? toUtc(s, day, +m[2], +m[3], +(m[4] || 0)) : new Date(day + 'T' + m[2] + ':' + m[3] + ':' + (m[4] || '00') + (/z/i.test(z) ? 'Z' : z.slice(0, 3) + ':' + z.slice(-2))).toISOString().replace('Z', '000Z')
+    }
+    m = x.match(/^(.*\d{4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2})(?:,| at)?\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?\.?(?:m\.?)?$/i)
+    if (m && +m[2] < 24 && +m[3] < 60) return toUtc(s, parseDate(s, m[1]), m[4] ? (+m[2] % 12) + (m[4].toLowerCase() === 'p' ? 12 : 0) : +m[2], +m[3], 0)
+    return parseDate(s, x)
+  }
+  const SIGNS = { '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' }
+  function person(s, v) {
+    const ps = s.schema.people || [],
+      w = v.trim().toLowerCase(),
+      p =
+        ps.find((p) => [p.id, p.name, ...list(p.email)].some((x) => x && String(x).toLowerCase() === w)) ||
+        ps.filter((p) => String(p.name || '').toLowerCase().split(' ')[0] === w)
+    return Array.isArray(p) ? (p.length === 1 ? p[0] : null) : p
   }
   function coerce(s, d, v) {
     if (typeof v === 'string') v = v.trim()
@@ -390,15 +451,24 @@
     if (t === 'number' || t === 'money') {
       if (typeof v === 'boolean') throw new Stop('expected a number')
       if (typeof v === 'string') {
-        if (
-          /[€£¥₹]/.test(v) &&
-          t === 'money' &&
-          !({ '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR' }[v.match(/[€£¥₹]/)[0]] === (s.schema.currency || 'USD'))
-        )
-          throw new Stop("'" + v + "' is in another currency; this CRM keeps " + (s.schema.currency || 'USD'))
-        const m = v.replace(/[$€£¥₹,\s]/g, '').match(/^(-?\d*\.?\d+)(k|m)?$/i)
-        if (!m) throw new Stop("'" + v + "' is not a number")
-        v = Number(m[1]) * ({ k: 1e3, m: 1e6 }[(m[2] || '').toLowerCase()] || 1)
+        let x = v
+        if (t === 'money') {
+          const base = (s.schema.currency || 'USD').toUpperCase(),
+            code = /\b(USD|EUR|GBP|JPY|INR|CAD|AUD|CHF)\b/gi
+          for (const c of [...x].map((c) => SIGNS[c]).filter(Boolean).concat((x.match(code) || []).map((c) => c.toUpperCase())))
+            if (c !== base) throw new Stop("'" + v + "' is in " + c + '; this CRM keeps ' + base)
+          x = x.replace(code, '').replace(/[$€£¥₹]/g, '')
+        }
+        x = x.replace(/[\s']/g, '').replace(/\u2212/g, '-')
+        const neg = x.match(/^\((.+)\)$/) || x.match(/^([\d.,]+)-$/) // accountants' minus
+        if (neg) x = '-' + neg[1]
+        const m = x.match(/^(.*?)(k|mm|m|bn|b|%)?$/i)
+        let body = m[1]
+        // 1.234,56 and 12,50 as much of Europe writes them
+        if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(body) || /^-?\d+,\d{1,2}$/.test(body) || /^-?\d{1,3}(\.\d{3}){2,}$/.test(body)) body = body.replace(/\./g, '').replace(',', '.')
+        body = body.replace(/,/g, '')
+        if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(body)) throw new Stop("'" + v + "' is not a number")
+        v = Number(body) * ({ k: 1e3, m: 1e6, mm: 1e6, bn: 1e9, b: 1e9 }[(m[2] || '').toLowerCase()] || 1)
       }
       if (!isFinite(v)) throw new Stop('not a number')
       return Math.round(v * 1e6) / 1e6
@@ -417,10 +487,13 @@
       if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;.]+$/.test(v)) throw new Stop("'" + v + "' is not an email address")
     }
     if (t === 'phone') {
-      const g = v.replace(/\D/g, ''),
+      const ext = v.match(/(?:ext\.?|x)\s*(\d+)\s*$/i),
+        core = (ext ? v.slice(0, ext.index) : v).trim(),
+        g = core.replace(/\D/g, ''),
         pre = String(s.schema.phone_prefix || '').replace(/\D/g, '')
       if (g.length < 5) throw new Stop("'" + v + "' is not a phone number")
-      v = v[0] === '+' ? '+' + g : pre ? '+' + (g.length > 10 && g.startsWith(pre) ? g : pre + g.replace(/^0+/, '')) : g
+      v = core[0] === '+' ? '+' + g : core.startsWith('00') ? '+' + g.slice(2) : pre ? '+' + (g.length > 10 && g.startsWith(pre) ? g : pre + g.replace(/^0+/, '')) : g
+      if (ext) v += ' x' + ext[1]
     }
     if (t === 'domain') {
       v = v
@@ -443,7 +516,7 @@
       v = n
     }
     if (t === 'person' && (s.schema.people || []).length) {
-      const p = s.schema.people.find((p) => [p.id, p.name, p.email].some((x) => x && String(x).toLowerCase() === v.toLowerCase()))
+      const p = person(s, v)
       if (!p) throw new Stop("'" + v + "' is not one of the people here")
       v = p.id
     }
@@ -475,7 +548,7 @@
       lines = [],
       names = {}
     const emit = (e) => {
-      const x = Object.assign({ t, w: who, tx, n: events.length }, e, { src })
+      const x = Object.assign({ t, w: who, tx, n: events.length }, e, { src: e.src || src })
       for (const k in x) if (x[k] === undefined) delete x[k]
       events.push(x)
       apply(s, x)
@@ -530,7 +603,7 @@
         if (d.unique && mode !== 'rm')
           for (const x of c) {
             const h = live(s, o).find((r) => r.id !== me && list(r.f[k]).some((y) => String(y).toLowerCase() === String(x).toLowerCase()))
-            if (h) throw new Stop(title(s, h.id) + ' already has the ' + k + ' ' + x)
+            if (h) throw Object.assign(new Stop(title(s, h.id) + ' already has the ' + k + ' ' + x), { exists: !me })
           }
       }
       return out
@@ -548,19 +621,73 @@
       }
       return st
     }
-    const entered = (i, st) => {
+    const entered = (i, st, from) => {
       if (!st || !st.on_enter) return
       const r = s.recs[i],
         own = Object.entries(s.objects[r.o].fields)
           .filter(([f, d]) => d.type === 'person' && !d.many && r.f[f])
           .map(([f]) => r.f[f])[0]
       const fs = s.objects[r.o].fields,
-        ti = st.on_enter.task.replace(/\{([a-z0-9_]+)\}/g, (all, f) => (f === 'title' ? title(s, i) : f === 'today' ? today(s) : fs[f] ? show(s, fs[f], r.f[f]) : all)),
+        ti = st.on_enter.task.replace(/\{([a-z0-9_]+)\}/g, (all, f) => (f === 'title' ? title(s, i) : f === 'today' ? today(s) : f === 'id' ? i : fs[f] ? show(s, fs[f], r.f[f]) : all)),
         due = plus(today(s), Number(st.on_enter.in_days || 0))
-      emit({ op: 'task', id: id('task'), set: { title: ti, due, owner: own || who }, on: [i] })
+      emit({ op: 'task', id: id('task'), set: { title: ti, due, owner: own || who }, on: [i], src: from })
       lines.push('Task: ' + ti + ', due ' + due)
     }
-    for (const op of list(ops)) {
+    // ---- rules, as _holds(), _fire() and _act() in scripts/crm.py run them
+    const holds = (r, cond) =>
+      Object.entries(cond || {}).every(([f, want]) => {
+        const sf = s.stage[r.o],
+          v = sf && f === sf + '_kind' ? (stageDef(s, r) || {}).kind : r.f[f],
+          m = String(want).trim().match(/^(>=|<=|!=|>|<|=)?\s*([^]*)$/)
+        if (m[0] === 'set' || m[0] === 'empty') return blank(v) === (m[0] === 'empty')
+        const op = m[1] || '='
+        if (op === '=' || op === '!=') return list(v).some((x) => String(x).toLowerCase() === m[2].toLowerCase()) === (op === '=')
+        if (v == null || Array.isArray(v)) return false
+        let a = Number(v),
+          b = m[2] === '' ? NaN : Number(m[2])
+        if (isNaN(a) || isNaN(b)) {
+          a = String(v)
+          b = m[2]
+          if (/^\d{4}-\d\d/.test(a))
+            try {
+              b = parseDate(s, b)
+            } catch (e) {}
+        }
+        return op === '>' ? a > b : op === '<' ? a < b : op === '>=' ? a >= b : a <= b
+      })
+    // {title}, {today} and the record's own fields. "plain" keeps numbers and names as they are stored, for writing to another field
+    const fill = (i, v, plain) => {
+      if (Array.isArray(v)) return v.map((x) => fill(i, x, plain))
+      const r = s.recs[i],
+        fs = s.objects[r.o].fields
+      return typeof v !== 'string'
+        ? v
+        : v.replace(/\{([a-z0-9_]+)\}/g, (all, f) =>
+            f === 'title' ? title(s, i) : f === 'today' ? today(s) : f === 'id' ? i : !fs[f] ? all : plain && !Array.isArray(r.f[f]) && !['link', 'bool'].includes(fs[f].type) ? String(r.f[f] == null ? '' : r.f[f]) : show(s, fs[f], r.f[f]),
+          )
+    }
+    const fillAll = (i, o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, fill(i, v, true)]))
+    // rules don't set off other rules, so they can't loop
+    const fire = (rule, i, trig, detail) => {
+      if (rule) return
+      for (const ru of list(s.schema.rules)) {
+        const r = s.recs[i],
+          w = ru.when
+        if (w.object !== r.o || !(trig in w) || (trig !== 'created' && w[trig] !== detail) || !holds(r, ru.if)) continue
+        for (const a of ru.then) {
+          const own = Object.entries(s.objects[r.o].fields).find(([f, d]) => d.type === 'person' && !d.many && r.f[f])
+          try {
+            if (a.task) step({ do: 'task', title: fill(i, a.task), due: '+' + Math.trunc(a.in_days || 0) + 'd', on: [i], owner: a.owner || (own && r.f[own[0]]) }, 'rule:' + ru.name)
+            else if (a.set) step({ do: 'set', ref: i, set: fillAll(i, a.set) }, 'rule:' + ru.name)
+            else step({ do: 'add', object: a.add.object, set: fillAll(i, a.add.set) }, 'rule:' + ru.name)
+          } catch (e) {
+            if (!(e instanceof Stop)) throw e
+            if (!e.exists) lines.push("Rule '" + ru.name + "' could not run: " + e.message)
+          }
+        }
+      }
+    }
+    const step = (op, rule) => {
       let i
       const at = op.at ? when(s, op.at) : undefined
       if (op.do === 'add') {
@@ -588,9 +715,12 @@
         }
         const st = gate(o, {}, v)
         i = id(o)
-        emit({ op: 'put', id: i, o, set: v, at })
+        emit({ op: 'put', id: i, o, set: v, at, src: rule })
         lines.push('Add ' + o.replace(/_/g, ' ') + ': ' + v[ob.title])
-        entered(i, st)
+        entered(i, st, rule)
+        fire(rule, i, 'created')
+        for (const f of Object.keys(s.recs[i].f)) fire(rule, i, 'changed', f)
+        if (sf) fire(rule, i, 'enters', s.recs[i].f[sf])
       } else if (op.do === 'set') {
         i = one(op.ref)
         const r = s.recs[i],
@@ -602,15 +732,19 @@
         const some = (x) => (Object.keys(x).length ? x : undefined)
         if (!some(c.set) && !some(c.add) && !some(c.rm)) {
           if (op.as) names['$' + String(op.as).replace(/^\$/, '')] = i
-          continue
+          return
         }
         const st = gate(r.o, r.f, after),
           fs = s.objects[r.o].fields
         for (const [k, x] of Object.entries(c.set).concat(Object.entries(c.add)))
           lines.push(title(s, i) + ': ' + k.replace(/_/g, ' ') + (x == null ? ' cleared' : ' is ' + show(s, fs[k], x)))
         for (const [k, x] of Object.entries(c.rm)) lines.push(title(s, i) + ': remove ' + k.replace(/_/g, ' ') + ' ' + show(s, fs[k], x))
-        emit({ op: 'put', id: i, set: some(c.set), add: some(c.add), rm: some(c.rm), at })
-        entered(i, st)
+        emit({ op: 'put', id: i, set: some(c.set), add: some(c.add), rm: some(c.rm), at, src: rule })
+        entered(i, st, rule)
+        for (const f of uniq([c.set, c.add, c.rm].flatMap(Object.keys))) {
+          fire(rule, i, 'changed', f)
+          if (f === s.stage[r.o]) fire(rule, i, 'enters', s.recs[i].f[f])
+        }
       } else if (op.do === 'log') {
         const kinds = s.schema.activity_kinds || ['note', 'call', 'email', 'meeting', 'message'],
           k = String(op.kind || 'note').toLowerCase()
@@ -621,6 +755,7 @@
         i = id('act')
         emit({ op: 'act', id: i, kind: k, text: String(op.text).trim(), on, at })
         lines.push(k[0].toUpperCase() + k.slice(1) + ' on ' + on.map((x) => title(s, x)).join(', ') + ': ' + String(op.text).trim())
+        for (const x of on) fire(rule, x, 'logged', k)
       } else if (op.do === 'task') {
         if (!String(op.title || '').trim()) throw new Stop('the task needs a title')
         const ev = op.every ? every(op.every) : null,
@@ -631,6 +766,7 @@
           id: i,
           set: { title: String(op.title).trim(), due, owner: op.owner ? coerce(s, { type: 'person' }, op.owner) : who, ...(ev ? { every: ev } : {}) },
           on: uniq(list(op.on).map((x) => one(x))),
+          src: rule,
         })
         lines.push('Task: ' + op.title + (due ? ', due ' + due : '') + (ev ? ', and again ' + often(ev) : ''))
       } else if (op.do === 'done' || op.do === 'reopen' || op.do === 'edit_task') {
@@ -672,6 +808,9 @@
       } else throw new Stop("can't do '" + op.do + "' here")
       if (op.as) names['$' + String(op.as).replace(/^\$/, '')] = i
     }
+    for (const op of list(ops)) step(op)
+    // tells the script that this change has had its rules, so it won't run them a second time
+    if (events.length && list(s.schema.rules).length) emit({ op: 'ran', txs: [tx] })
     return { tx, t, w: who, events, lines }
   }
   const often = (e) => {
@@ -718,6 +857,7 @@
   return {
     replay,
     run,
+    coerce,
     undo,
     docs,
     brief,

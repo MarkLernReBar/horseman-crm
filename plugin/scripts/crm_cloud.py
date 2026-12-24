@@ -6,7 +6,7 @@ The page's database holds the same log as the folder:
     log/<tx>      one document per recent change
 Changes are only ever added, and each has its own id, so both sides can write at once.
 """
-import json, os
+import json, os, sys
 
 PART = 180000  # characters of events in one document; the database allows 256 KiB
 PACK_AT = 300  # recent changes before they are packed together
