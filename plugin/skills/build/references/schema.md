@@ -72,6 +72,6 @@ A `bool` called `do_not_contact` is respected by `brief`, `calls`, `merge` and `
  "on_enter": {"task": "Chase quote: {title}", "in_days": 3, "owner": "{owner}"}}
 ```
 
-`kind` is `open`, `won` or `lost`, and is required. `p` is a chance of winning (0 to 1) they chose themselves;
+`"was": ["old name"]` renames a stage, or an option of a `choice`, and its records follow. `kind` is `open`, `won` or `lost`, and is required. `p` is a chance of winning (0 to 1) they chose themselves;
 leave it out, because an invented number makes an invented forecast. After ten closed records went through a stage, its real win rate is used instead. The task goes to the record's person unless `owner` names someone. `needs` blocks entry
 until those fields are filled. The first stage listed is the default for new records.

@@ -16,7 +16,7 @@ Standard library only. No network access. Python 3.8+.
 import argparse, calendar, contextlib, csv, difflib, functools, gc, hashlib, io, json, os, re, secrets, shutil, sqlite3, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone, tzinfo
 
-VERSION = "0.12.2"
+VERSION = "0.13.0"
 FORMAT = "horseman/1"
 OLD_FORMATS = {"crm-in-a-folder/1"}
 TYPES = {"text", "number", "money", "date", "datetime", "bool", "email", "phone", "url",
@@ -105,6 +105,11 @@ def new_id(prefix):
     return prefix + "_" + "".join(secrets.choice(ALPHA) for _ in range(9))
 
 
+def same_id(prefix, key):
+    """An id worked out from what called for the thing, so two copies that both make it make one and the same. As sameId() in app/core.js."""
+    return prefix + "_" + "".join(ALPHA[x % len(ALPHA)] for x in hashlib.sha256(key.encode("utf-8", "replace")).digest()[:9])
+
+
 def as_list(v):
     return [] if v is None else (list(v) if isinstance(v, (list, tuple)) else [v])
 
@@ -116,6 +121,20 @@ def close(word, options):
 
 def opt_name(o):
     return o["name"] if isinstance(o, dict) else o
+
+
+def opt_was(d):
+    """The former names of a field's options, each with the name it has now."""
+    ops = as_list(d.get("options"))
+    names = {opt_name(o) for o in ops}
+    return {w: o["name"] for o in ops if isinstance(o, dict) for w in as_list(o.get("was")) if w not in names}
+
+
+def renamed(was, v):
+    """A value from the log, by the name its option has now."""
+    if isinstance(v, list):
+        return list(dict.fromkeys(was.get(x, x) if isinstance(x, str) else x for x in v)) if any(isinstance(x, str) and x in was for x in v) else v
+    return was.get(v, v) if isinstance(v, str) else v
 
 
 @contextlib.contextmanager
@@ -572,6 +591,18 @@ def new_problems(s, old=None):
     for on, o in objs.items():
         if o.get("value") and o["fields"][o["value"]].get("many") and was.get(on) != o:
             e.append("object '%s': \"value\" must name a field that holds one value" % on)
+        for f, d in o["fields"].items():
+            before = ((was.get(on) or {}).get("fields") or {}).get(f) or {}
+            if d["type"] not in ("choice", "stage") or before.get("options") == d["options"]:
+                continue
+            names, seen = {opt_name(x).lower() for x in d["options"]}, {}
+            for x in d["options"]:
+                for w in dict.fromkeys(as_list(x.get("was"))) if isinstance(x, dict) else ():
+                    if w.lower() in names and w.lower() != x["name"].lower():
+                        e.append("%s.%s: '%s' says it \"was\" '%s', which is still an option. Two names can't be swapped: give one of them a name neither has had" % (on, f, x["name"], w))
+                    if seen.get(w.lower(), x["name"]) != x["name"]:
+                        e.append("%s.%s: two options claim to have been '%s'" % (on, f, w))
+                    seen[w.lower()] = x["name"]
         e += ["%s.%s: a deadline holds one value" % (on, f) for f, d in o["fields"].items() if d.get("deadline") and d.get("many") and was.get(on) != o]
     return e
 
@@ -684,6 +715,7 @@ class Crm:
         self.obj_was = {old: n for n, o in self.objects.items() for old in as_list(o.get("was"))}
         self.fld_was = {n: {old: f for f, d in o["fields"].items() for old in as_list(d.get("was"))}
                         for n, o in self.objects.items()}
+        self.opts_was = {n: {f: w for f, d in o["fields"].items() if d["type"] in ("choice", "stage") for w in [opt_was(d)] if w} for n, o in self.objects.items()}
         self.stage_of = {n: next((f for f, d in o["fields"].items() if d["type"] == "stage"), None)
                          for n, o in self.objects.items()}
         self.uniq_of = {n: [f for f, d in o["fields"].items() if d.get("unique")] for n, o in self.objects.items()}
@@ -794,7 +826,12 @@ class Crm:
 
     @functools.cached_property
     def srcs(self):
-        return {ev["src"] for ev in self.log if ev.get("src")}  # undone ones too: a rule that was undone should not fire again
+        # undone ones too: a rule that was undone should not fire again, nor one whose task was erased
+        return {ev["src"] for ev in self.log if ev.get("src")} | {x for x in self.purged if x.startswith("rule:")}
+
+    @functools.cached_property
+    def used(self):
+        return {ev.get("id") for ev in self.log}  # undone ones too
 
     @functools.cached_property
     def titles(self):
@@ -877,6 +914,8 @@ class Crm:
 
     def _apply(self, ev):
         op, at = ev["op"], ev.get("at") or ev["t"]
+        if ev.get("renamed") is True:  # a rename, written out for copies that don't know "was" on an option. Here the names below say it
+            return
         if op == "put":
             i = self._final(ev["id"])  # an edit made elsewhere to a merged record follows the merge
             r = self.recs.get(i)
@@ -886,7 +925,12 @@ class Crm:
                     return
                 r = self.recs[i] = {"id": i, "o": self.obj_was.get(o, o), "f": {}, "created": at, "by": ev["w"],
                                     "updated": ev["t"], "deleted": False, "src": ev.get("src"), "ext": []}
+            elif ev.get("once"):  # made in two copies that were joined since
+                return
             was = self.fld_was.get(r["o"], {})
+            opts = self.opts_was.get(r["o"])
+            if opts:  # an option that got another name since: whatever wrote the old one, and whenever, meant this one
+                ev = dict(ev, **{m: {k: renamed(opts.get(was.get(k, k), {}), v) for k, v in ev[m].items()} for m in ("set", "add", "rm") if ev.get(m)})
             r["updated"] = ev["t"]
             if ev.get("began") and ev["began"] < r["created"]:  # it can only move back, so two copies agree whichever is read first
                 r["created"] = ev["began"]
@@ -1136,7 +1180,7 @@ class Crm:
                 s = "https://" + s
         elif ty in ("choice", "stage"):
             names = [opt_name(o) for o in d["options"]]
-            hit = [n for n in names if n.lower() == s.lower()]
+            hit = [n for n in names if n.lower() == s.lower()] or [n for w, n in opt_was(d).items() if w.lower() == s.lower()]
             if not hit:
                 raise ValueError("'%s' is not an option.%s Options: %s" % (v, close(s, names), ", ".join(names)))
             s = hit[0]
@@ -1532,15 +1576,27 @@ class Crm:
         r = self.recs[i]
         return next((r["f"][f] for f, d in self.objects[r["o"]]["fields"].items() if d["type"] == "person" and not d.get("many") and r["f"].get(f)), None)
 
-    def _entered(self, i, st, src, at=None):
+    def _made(self, prefix, op):
+        """The id of what is about to be made. What a rule or a stage makes is named after what set it off, so two people who move
+        a deal at the same moment get one task. "_anew": if this copy knows that one already, this is another time."""
+        once, n = op.get("_once"), 0
+        if not once:
+            return new_id(prefix)
+        i = same_id(prefix, once)
+        while op.get("_anew") and any(i in x for x in (self.recs, self.tasks, self.purged, self.used)):
+            n += 1
+            i = same_id(prefix, "%s#%d" % (once, n))
+        return i
+
+    def _entered(self, i, st, src, at, op):
         oe = (st or {}).get("on_enter")
         if oe:
             owner = self.task_owner(i, oe.get("owner")) or self.who
             title = self.fill(i, oe["task"])
             start = min(self.local_day(at), self.today()) if at else self.today()  # entered late: count from when it happened
             due = max(self.today(), start + timedelta(int(oe.get("in_days", 0)))).isoformat()
-            t = new_id("task")
-            self.emit("task", id=t, set={"title": title, "due": due, "owner": owner}, on=[i], src=src)
+            t = self._made("task", {**op, "_once": op["_once"] + "#enters"} if op.get("_once") else {"_once": "stage:%s#%s#%s" % (st["name"], i, self.today()), "_anew": True})
+            self.emit("task", id=t, once=1, set={"title": title, "due": due, "owner": owner}, on=[i], src=src)
             self.notes.append("task '%s' due %s (%s)" % (title, due, t))
         if (st or {}).get("kind") in ("won", "lost"):
             left = [t for t in self.tasks.values() if i in t["on"] and not t["done"] and not t["deleted"]]
@@ -1635,7 +1691,7 @@ class Crm:
             raise CrmError('"source" must be text, like "gmail:18c"')
         if not isinstance(do, str) or do not in self.KEYS:
             raise CrmError("unknown operation '%s'.%s It can be: %s" % (do, close(do, self.KEYS), ", ".join(self.KEYS)))
-        extra = set(op) - self.KEYS[do] - {"do", "source", "force", "as", "at", "_past", "_rule", "_began", "_once", "_by"}
+        extra = set(op) - self.KEYS[do] - {"do", "source", "force", "as", "at", "_past", "_rule", "_began", "_once", "_anew", "_by"}
         if extra:
             raise CrmError("unknown key '%s'.%s It takes: %s" % (
                 sorted(extra)[0], close(sorted(extra)[0], self.KEYS[do]), ", ".join(sorted(self.KEYS[do] | {"source", "force", "at"}))))
@@ -1753,12 +1809,15 @@ class Crm:
                         "\n  ".join(self.describe(i) for i in dup[:5]), o))
             st = None if past else self._gate(o, {}, flat, force)
             owned(o, [k for k in flat if flat[k] is not None and k in (op.get("set") or {})])
-            r, i, day = finish(), new_id(o), self.closed_on(o, flat) if past else None  # imported history: record the stage, don't act on it
-            self.emit("put", id=i, o=o, set={k: v for k, v in r["set"].items() if v is not None and not (day and k == sf)},
+            i = self._made(o, op)
+            if i in self.recs or i in self.purged:  # another copy ran this rule for this very date
+                return self._final(i), "exists"
+            r, day = finish(), self.closed_on(o, flat) if past else None  # imported history: record the stage, don't act on it
+            self.emit("put", id=i, o=o, once=1 if op.get("_once") else None, set={k: v for k, v in r["set"].items() if v is not None and not (day and k == sf)},
                       add=r["add"] or None, src=src, at=at, ext=ext or None)
             if day:
                 self.emit("put", id=i, set={sf: flat[sf]}, src=src, at=day)
-            self._entered(i, st, src, at)
+            self._entered(i, st, src, at, op)
             if not past:
                 self._fire(op, i, "created")
                 for f in list(self.recs[i]["f"]):
@@ -1803,7 +1862,7 @@ class Crm:
                 return i, "unchanged"
             owned(o, {k for m in r.values() for k in m})
             self.emit("put", id=i, set=r["set"] or None, add=r["add"] or None, rm=r["rm"] or None, src=src, at=at, ext=ext or None, began=began)
-            self._entered(i, st, src, at)
+            self._entered(i, st, src, at, op)
             if not op.get("_past"):
                 for f in {k for m in r.values() for k in m}:
                     self._fire(op, i, "changed", f)
@@ -1853,14 +1912,12 @@ class Crm:
         if do == "task":
             if not str(op.get("title") or "").strip():
                 raise CrmError("a task needs a title")
-            i, title, on = new_id("task"), str(op["title"]).strip(), [ref(x) for x in as_list(op.get("on"))]
+            i, title, on = self._made("task", op), str(op["title"]).strip(), [ref(x) for x in as_list(op.get("on"))]
             if src and ONE.match(src) and not force and not op.get("_rule"):
                 same = [t for t in self.tasks.values() if t["src"] == src and t["title"].lower() == title.lower() and (not on or not t["on"] or set(on) & set(t["on"]))]
                 if same:
                     return same[0]["id"], "already added" + (", then deleted:" if same[0]["deleted"] else "")
             ev = {"every": every(op["every"])} if op.get("every") else {}
-            if op.get("_once"):  # two copies that both ran this rule make one and the same task
-                i = "task_" + "".join(ALPHA[x % len(ALPHA)] for x in hashlib.sha256(op["_once"].encode("utf-8")).digest()[:9])
             self.emit("task", id=i, once=1 if op.get("_once") else None, set={**ev, "title": title, "due": when(op["due"]) if op.get("due") else later(self.today(), ev["every"]).isoformat() if ev else None,
                                          "owner": owner(op["owner"]) if op.get("owner") else self.who},
                       on=on, src=src, at=at if op.get("_past") else None)
@@ -1935,7 +1992,7 @@ class Crm:
             ra, rb = self.recs[a], self.recs[b]
             if ra["o"] != rb["o"]:
                 raise CrmError("can't merge a %s into a %s" % (rb["o"], ra["o"]))
-            s, lost = {}, []
+            s, lost, zeros = {}, [], []
             for fn, d in self.objects[ra["o"]]["fields"].items():
                 va, vb = ra["f"].get(fn), rb["f"].get(fn)
                 if d["type"] == "link":  # a branch merged into its parent isn't its own parent
@@ -1950,6 +2007,8 @@ class Crm:
                     s[fn] = vb
                 elif fn == NO_CONTACT and vb is True:
                     s[fn] = True  # whoever asked to be left alone still did
+                elif d["type"] == "number" and va == 0 and vb:  # an old CRM writes 0 where nobody counted
+                    s[fn], zeros = vb, zeros + [(fn, self.show(d, vb))]
                 elif va != vb:
                     lost.append((fn, self.show(d, vb), self.show(d, va)))
             name, was, began = self.title(b), ra["created"], self.before(a, rb["created"])
@@ -1961,6 +2020,7 @@ class Crm:
                 self.emit("act", id=new_id("act"), kind="note" if "note" in kinds else kinds[0], on=[a], src=src, at=rb["created"],
                           text="Merged in '%s', which said something else. %s" % (name, "; ".join("%s: %s" % x[:2] for x in lost)))
             self.notes += ["'%s' %s: kept '%s', dropped '%s'%s" % (self.title(a), f, kept, gone, ", in a note" if op.get("note") else "") for f, gone, kept in lost]
+            self.notes += ["'%s' %s: now '%s', was 0" % (self.title(a), f, v) for f, v in zeros]
             if began:
                 self.notes.append("'%s' began: now %s, was %s" % (self.title(a), self.local_day(began), self.local_day(was)))
             return a, "merged"
@@ -2007,18 +2067,23 @@ class Crm:
         for ru in self.rules:
             w = ru["when"]
             if w["object"] == r["o"] and trig in w and (trig == "created" or w[trig] == detail) and self._holds(r, ru.get("if")):
-                self._act(ru, i, "rule:" + ru["name"])
+                src, key = "rule:" + ru["name"], op.get("_once")
+                if not key and trig != "logged":  # two calls are two occasions; the same change on the same day, unseen by each other, is one
+                    key = json.dumps(r["f"].get(detail), ensure_ascii=False, separators=(",", ":")) + "#%s" % self.today()
+                self._act(ru, i, src, key and "%s#%s#%s" % (src, i, key), not op.get("_once"))
 
-    def _act(self, ru, i, src):
+    def _act(self, ru, i, src, key, anew=False):
         fill = lambda v: self.fill(i, v)
         for n, a in enumerate(ru["then"]):
+            if key and not anew and same_id(a["add"]["object"] if "add" in a else "task", "%s#%d" % (key, n)) in self.purged:
+                continue
             if "task" in a:
                 op = {"do": "task", "title": fill(a["task"]), "due": "+%dd" % int(a.get("in_days", 0)), "on": [i], "owner": self.task_owner(i, a.get("owner"))}
             elif "set" in a:
                 op = {"do": "set", "ref": i, "set": {k: fill(v) for k, v in a["set"].items()}}
             else:
                 op = {"do": "add", "object": a["add"]["object"], "set": {k: fill(v) for k, v in (a["add"].get("set") or {}).items()}, "on_match": "skip"}
-            op.update(source=src, _rule=True, _once="%s#%d" % (src, n) if "#" in src and "task" in a else None)
+            op.update(source=src, _rule=True, _once=key and "%s#%d" % (key, n), _anew=anew)
             try:
                 x, what = self._run_one({k: v for k, v in op.items() if v is not None}, self._ref, self._sub)
                 if what not in ("unchanged", "exists"):
@@ -2032,17 +2097,17 @@ class Crm:
         todo = [t for t, x in self.txs.items() if x["events"][0].get("src") == "page" and t not in self.ran and t not in self.undone]
         for t in todo:
             for e in list(self.txs[t]["events"]):
-                i = self._final(e.get("id"))
+                i, op = self._final(e.get("id")), {"_once": "%s#%d" % (t, e["n"])}
                 if e["op"] == "put" and i in self.recs and not self.recs[i]["deleted"]:
                     if e.get("o"):
-                        self._fire({}, i, "created")
+                        self._fire(op, i, "created")
                     for f in {self.fld_was.get(self.recs[i]["o"], {}).get(k, k) for m in ("set", "add", "rm") for k in e.get(m) or {}}:
-                        self._fire({}, i, "changed", f)
+                        self._fire(op, i, "changed", f)
                         if f == self.stage_of.get(self.recs[i]["o"]):
-                            self._fire({}, i, "enters", (e.get("set") or {}).get(f))
+                            self._fire(op, i, "enters", renamed(self.opts_was.get(self.recs[i]["o"], {}).get(f, {}), (e.get("set") or {}).get(f)))
                 elif e["op"] == "act":
                     for x in self.acts.get(e["id"], {"on": []})["on"]:
-                        self._fire({}, x, "logged", e["kind"])
+                        self._fire(op, x, "logged", e["kind"])
         if todo:
             self.emit("ran", txs=todo)
         return len(todo)
@@ -2073,7 +2138,7 @@ class Crm:
                 src = "rule:%s#%s#%s" % (ru["name"], i, key)
                 if src not in self.srcs:
                     self.srcs.add(src)
-                    self._act(ru, i, src)
+                    self._act(ru, i, src, src)
                     n += 1
         return n
 
@@ -2239,11 +2304,12 @@ class Crm:
 
     def _query(self, sql, limit, params=None):
         c = self._db
+        params = {"today": self.today().isoformat(), "me": self.who} if params is None else params  # as in a view
         c.set_authorizer(self._may)
         end = time.monotonic() + 30
         c.set_progress_handler(lambda: time.monotonic() > end, 100000)
         try:
-            cur = c.execute(sql, params or {})
+            cur = c.execute(sql, params)
             rows = cur.fetchmany(limit + 1)
             return [d[0] for d in cur.description or []], [tuple(r) for r in rows[:limit]], len(rows) > limit
         except (sqlite3.Error, sqlite3.Warning) as x:
@@ -2536,10 +2602,10 @@ def refit(c, nc, d, v, was):
     return y
 
 
-def schema_diff(c, new):
+def schema_diff(c, new, back=False):
     """What changes, and what it does to the data that is already there. Also the values to write again so they fit."""
     msgs, risky, again = [], [], []
-    nc = Crm(c.root, still(c, new), new)
+    nc = Crm(c.root, still(c, new), new, c.without)
     nc.db()
     if nc.formula_errors:
         raise CrmError("a formula doesn't work:\n  - " + "\n  - ".join(nc.formula_errors))
@@ -2565,15 +2631,26 @@ def schema_diff(c, new):
                 msgs.append("rename %s.%s to %s (%d values follow)" % (n, f, g, len(have)))
             if fn[g] == d and g == f:
                 continue
+            wo = {w: x for w, x in opt_was(fn[g]).items() if w in map(opt_name, as_list(d.get("options")))}
+            before, after = [[opt_name(x) for x in as_list(z.get("options"))] for z in (d, fn[g])]
+            said = ["rename '%s' to '%s' in %s.%s (%d records follow)" % (w, x, t, g, sum(w in as_list(v) for v in have)) for w, x in wo.items()]
+            said += ["add '%s' to %s.%s" % (x, t, g) for x in after if x not in before and x not in wo.values()]
+            said += ["remove '%s' from %s.%s" % (x, t, g) for x in before if x not in after and x not in wo]
+            msgs += said if before and after else []
             bad, now, eg, several = [], [], [], False
             for r in (x for x in c.recs.values() if x["o"] == n and f in x["f"] and x["id"] not in c.redirect):
                 v = r["f"][f]
                 try:
                     y = refit(c, nc, fn[g], v, d)
                     now.append(y)
-                    if y != fit(fn[g], v):
-                        again.append((r["id"], g, y))
+                    reads = nc.recs[r["id"]]["f"].get(g)  # what the log says by the new design
+                    if back and reads != y and renamed(c.opts_was.get(n, {}).get(f, {}), reads) == v:
+                        now[-1] = reads  # going back: what it was called before the names were joined
+                    elif reads != y:
+                        again.append((r["id"], g, y, None))
                         eg.append((v, y))
+                    elif y != fit(fn[g], v):
+                        again.append((r["id"], g, y, True))
                 except ValueError:
                     several = several or r["deleted"] and len(as_list(v)) > 1 and not fn[g].get("many")
                     for x in as_list(v):
@@ -2584,8 +2661,9 @@ def schema_diff(c, new):
             if eg:
                 msgs.append("%s.%s: writes %d value(s) again so they fit, e.g. %s as %s" % (t, g, len(eg), *(json.dumps(x, ensure_ascii=False)[:60] for x in eg[0])))
             if bad:
-                risky.append("%s.%s: %d existing value(s) don't fit the new definition, e.g. %s" % (
-                    t, g, len(bad), ", ".join(repr(x) for x in list(dict.fromkeys(map(str, bad)))[:4])))
+                risky.append("%s.%s: %d existing value(s) don't fit the new definition, e.g. %s%s" % (
+                    t, g, len(bad), ", ".join(repr(x) for x in list(dict.fromkeys(map(str, bad)))[:4]),
+                    '. Only a new name for it? Put "was": ["%s"] on the option that takes its place' % bad[0] if before and after and bad[0] in before else ""))
             if fn[g].get("unique") and not d.get("unique"):
                 seen, dup = set(), 0
                 for v in now:
@@ -2620,6 +2698,60 @@ def only_adds(old, new, key=None):
     return old == new
 
 
+def keep_names(new, old):
+    """An option that gets a second new name keeps the first old one too, or what the log says from before would be lost."""
+    for o, x in new["objects"].items():
+        y = next((old["objects"][w] for w in [o] + as_list(x.get("was")) if w in old["objects"]), {"fields": {}})
+        for f, d in x["fields"].items():
+            d1 = next((y["fields"][w] for w in [f] + as_list(d.get("was")) if w in y["fields"]), {})
+            if d["type"] not in ("choice", "stage"):
+                continue
+            before, taken = opt_was(d1), {opt_name(z) for z in d["options"]} | {w for z in d["options"] if isinstance(z, dict) for w in as_list(z.get("was"))}
+            for z in d["options"]:
+                more = [w for w, n in before.items() if isinstance(z, dict) and n in as_list(z.get("was")) and w not in taken]
+                if more:
+                    z["was"] = as_list(z["was"]) + more
+
+
+def old_copies(root):
+    """What reads this CRM with other code than this, and may not know that an option can be renamed."""
+    out, nums = [], lambda v: [int(x) for x in re.findall(r"\d+", v)]
+    try:
+        with open(os.path.join(root, "crm.py"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r'^VERSION = "([\d.]+)"', f.read(), re.M)
+        if m and nums(m[1]) < nums(VERSION):
+            out.append("run upgrade, the script in this folder is %s" % m[1])
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(root, ".cloud.json"), encoding="utf-8") as f:
+            if json.load(f).get("slug"):
+                out.append("publish the live page's files again if they are older than this script")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def quoting(c, old):
+    """What still names a stage or option by the name it had before this change. It would find nothing now, without a word."""
+    gone = {}
+    for o, x in c.objects.items():
+        o1 = next((w for w in [o] + as_list(x.get("was")) if w in old.objects), None)
+        for f, d in x["fields"].items():
+            d1 = next((old.objects[o1]["fields"][w] for w in [f] + as_list(d.get("was")) if w in old.objects[o1]["fields"]), {}) if o1 else {}
+            before = [opt_name(z) for z in as_list(d1.get("options"))]
+            gone.update({w: n for w, n in opt_was(d).items() if w in before})
+    if not gone:
+        return []
+    d, texts = os.path.join(c.root, "views"), [("the '%s' rule" % r["name"], json.dumps([r["when"], r.get("if"), r["then"]], ensure_ascii=False)) for r in c.rules]
+    texts += [("the formula %s.%s" % (o, f), y["sql"]) for o, x in c.objects.items() for f, y in x["fields"].items() if y["type"] == "formula"]
+    for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if fn.endswith(".json"):
+            with open(os.path.join(d, fn), encoding="utf-8-sig", errors="replace") as h:
+                texts.append(("the '%s' view" % fn[:-5], h.read()))
+    return ["%s still says '%s', which is now '%s'. Change it there" % (where, w, n) for where, t in texts for w, n in gone.items() if re.search(r"""(['"])(?:!?=\s*)?%s\1""" % re.escape(w), t, re.I)]
+
+
 def cmd_schema(a, c):
     if a.action == "show":
         return dump(c.schema) if a.json else print(schema_text(c))
@@ -2640,6 +2772,13 @@ def cmd_schema(a, c):
                 f1 = next((w for w in as_list(d.get("was")) if w in y["fields"]), None)
                 if f not in y["fields"] and f1 and f not in as_list(y["fields"][f1].get("was")):
                     y["fields"][f1]["was"] = as_list(y["fields"][f1].get("was")) + [f]
+                z = y["fields"].get(f) or y["fields"].get(f1) or {}
+                for w, n in opt_was(d).items():
+                    names = [opt_name(q) for q in as_list(z.get("options"))]
+                    if w in names and n not in names and n not in opt_was(z):  # of two that were joined, the first
+                        q = z["options"][names.index(w)]
+                        q = z["options"][names.index(w)] = q if isinstance(q, dict) else {"name": q}
+                        q["was"] = as_list(q.get("was")) + [n]
     elif not a.file:
         raise CrmError("give the new schema file")
     else:
@@ -2647,12 +2786,15 @@ def cmd_schema(a, c):
             new = json.load(f)
     if isinstance(new, dict):
         new["format"] = FORMAT
-    errs = validate_schema(new) or new_problems(new, c.schema) + ([x for x in nobody(new) if x not in nobody(c.schema)] if a.action != "revert" else [])
+    errs = validate_schema(new)
+    if not errs:
+        keep_names(new, c.schema)
+    errs = errs or new_problems(new, c.schema) + ([x for x in nobody(new) if x not in nobody(c.schema)] if a.action != "revert" else [])
     if errs:
         raise CrmError("the new schema has problems:\n  - " + "\n  - ".join(errs))
     # what the last change of design wrote again goes back too
     mine = {t for t, x in c.txs.items() if t not in c.undone and a.action == "revert" and x["events"][0].get("src") == "schema:" + last["tx"]}
-    msgs, risky, again = schema_diff(Crm(c.root, c.who, c.schema, mine) if mine else c, new)
+    msgs, risky, again = schema_diff(Crm(c.root, c.who, c.schema, mine) if mine else c, new, a.action == "revert")
     if new == c.schema:
         return print("no changes")
     for m in msgs:
@@ -2675,11 +2817,17 @@ def cmd_schema(a, c):
     if again:
         nc = Crm(c.root, still(c, new))
         since = nc.stage_since()
-        for i, f, v in again:  # a stage by another name was still entered when it was
-            nc.emit("put", id=i, set={f: v}, src="schema:" + tx, at=since.get(i) if f == nc.stage_of.get(nc.recs[i]["o"]) else None)
+        for i, f, v, name in again:  # a stage by another name was still entered when it was
+            nc.emit("put", id=i, set={f: v}, src="schema:" + tx, renamed=name, at=since.get(i) if f == nc.stage_of.get(nc.recs[i]["o"]) else None)
         nc.commit()
     print("applied")
-    views().follow(Crm(c.root, still(c, new)), c, sys.modules[__name__])
+    nc = Crm(c.root, still(c, new))
+    views().follow(nc, c, sys.modules[__name__])
+    for x in quoting(nc, c):
+        print("note: " + x)
+    late = old_copies(c.root) if any(m.startswith("rename '") for m in msgs) else []
+    if late:
+        print("note: so that every copy knows the old name: " + ", and ".join(late))
 
 
 def kv(pairs):
@@ -3166,7 +3314,7 @@ def cmd_pipeline(a, c):
         since, spent, ch = c.stage_since(), {}, chances(c, n)
         live, prev = {r["id"] for r in rs}, {}
         for at, _, i, f, old, new, _, _ in c.changes:
-            if f == sf and i in live and not isinstance(new, list):
+            if f == sf and i in live and not isinstance(new, list) and not isinstance(old, list):
                 if i in prev and prev[i][0] == old:
                     spent.setdefault(old, []).append((c.local_day(at) - c.local_day(prev[i][1])).days)
                 prev[i] = (new, at)
@@ -3336,7 +3484,8 @@ def cmd_check(a, c):
                     continue
                 for x in as_list(v):
                     try:
-                        c.coerce_one(d, x)
+                        if c.coerce_one(d, x) != x and d["type"] in ("choice", "stage"):
+                            raise ValueError("'%s' is not an option. Options: %s" % (x, ", ".join(map(opt_name, d["options"]))))
                     except ValueError as e:
                         add("doesn't fit", "%s '%s' %s: %s" % (r["o"], c.title(i), f, e), i)
         st = c.stage_def(r)
@@ -3370,7 +3519,16 @@ def cmd_check(a, c):
             del blocks[(o, k, n)]
             for t, i in b:
                 blocks.setdefault((o, "a" + t[:9] if k[0] == "a" else "z" + t[-9:], n, ""), []).append((t, i))
-    pairs = set()
+    pairs, plain = set(), {}
+    for (o, t), ids in c.titles.items():  # "Fern & Fig", "Fern and Fig"
+        if ids and not c.objects[o].get("allow_same_name"):
+            plain.setdefault((o, " ".join(x for x in t.split() if x != "and")), []).append(ids[0])
+    for (o, t), ids in plain.items():
+        ids = ids[:1] + [i for i in ids[1:] if not c.apart(o, c.recs[ids[0]]["f"], c.recs[i]["f"])]
+        if t and len(ids) > 1:
+            pairs.update((x, y) for x in ids for y in ids if x != y)
+            said.append(set(ids))
+            add("possible duplicate", "%s: %s" % (o, "; ".join("%s (%s)" % (c.title(i), i) for i in ids[:6])), ids[0])
     for (o, *_), b in blocks.items():
         for x in range(len(b)) if len(b) <= 400 else []:
             m = difflib.SequenceMatcher(None, "", b[x][0])
@@ -3834,8 +3992,87 @@ def mentions(terms, v):
     return any(x in t if x.strip() else n in digits for x, n in terms)
 
 
+# first names that are also words or places: only with a capital do they look like a name
+WORDY = set("""april art august autumn bill bishop carol chase chip cliff daisy dale dawn dean drew earl eve faith frank gene glen grace grant guy heather hope hunter iris ivy
+jack jay jean joy june king lance lily major mark mason max may miles olive page pat pearl penny pierce ray rich rob robin rose ruby sandy sky skip sterling sue summer
+sunny taylor tony van victor violet wade ward will willow""".split())
+HONORIFIC = set("mr mrs ms miss mx dr prof professor sir madam rev the".split())
+
+
+SPOKEN = r"[^\W\d_]+(?:['\u2019](?!(?:ll|re|ve)\b)[^\W\d_]{2,})?"  # O'Neil is one, Ben's and Ben'll are Ben
+
+
+def first_names(v):
+    """What someone called this may be called in a note: "Dr. Ben Oduya" is ben, "Ortega, Marisol" is marisol, and "Priya & Tom Wells" are two."""
+    out = set()
+    for x in re.split(r"\s*[&+/]\s*|\s+and\s+", unicodedata.normalize("NFC", str(v)), flags=re.I):
+        a, _, b = x.partition(",")
+        w = [y for y in re.findall(SPOKEN, b if b.strip() and " " not in a.strip() else x) if fold(y) not in HONORIFIC]
+        if w and len(w[0]) > 1:
+            out.add(fold(w[0]).replace("\u2019", "'"))
+    return out
+
+
+def first_name_in(firsts, others, v):
+    """Does this text use one of these first names, or its short form, other than in the full name of someone else?"""
+    if not isinstance(v, str):
+        return False
+    full, v = {NICK.get(x, x) for x in firsts}, unicodedata.normalize("NFC", v)
+    has = lambda v: any(NICK.get(x, x) in full and (x not in WORDY or y[0].isupper()) for y in re.findall(SPOKEN, v) for x in [fold(y).replace("\u2019", "'")])
+    return has(v) and (not others or has(others.sub(" ", v)))
+
+
+def purge_note(a, c):
+    """Erase one activity or task for good: a note that names someone who asked to be forgotten."""
+    x = c.acts.get(a.ref) or c.tasks.get(a.ref) or {}
+    told = x.get("text") or x.get("title") or next((e.get("text") or (e.get("set") or {}).get("title") for e in c.log if e.get("id") == a.ref), "")
+    print("purge %s: %s" % (a.ref, re.sub(r"\s+", " ", told or "")[:200]))
+    if not a.confirm:
+        raise Blocked("nothing erased. This can't be undone; add --confirm once the owner agrees.")
+    made = {e["src"] for e in c.log if e.get("id") == a.ref and str(e.get("src")).startswith("rule:") and "#" in e["src"] and len(e["src"]) <= 200}
+    scrub(c.root, {a.ref})
+    c.emit("purge", ids=[a.ref] + sorted(made))  # which rule made it, and for which day, so that tick doesn't make it again
+    c.commit()
+    print("erased from this folder. Views in its out folder, old backups, synced copies and git history may still hold it.")
+
+
+def maybe_them(c, o, ids, gone, names):
+    """Notes, tasks and fields that may mean this person by first name alone, the likeliest first. For someone to judge: a first name proves nothing."""
+    fs = c.objects.get(o, {"fields": {}})["fields"]
+    if not any(d["type"] in ("email", "phone") for d in fs.values()) or any(d["type"] == "domain" for d in fs.values()):
+        return [], []  # a business
+    firsts = {y for x in names for y in first_names(x)}
+    if not firsts:
+        return [], []
+    alike = [i for i, r in c.recs.items() if r["o"] == o and i not in ids and not r["deleted"] and {NICK.get(x, x) for x in first_names(c.title(i))} & {NICK.get(x, x) for x in firsts}]
+    others = sorted({unicodedata.normalize("NFC", c.title(i)).strip() for i in alike if " " in c.title(i).strip()}, key=len, reverse=True)
+    others = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, others)), re.I) if others else None
+    links = lambda i: {c._final(x) for f, d in c.objects.get(c.recs[i]["o"], {"fields": {}})["fields"].items() if d["type"] == "link" for x in as_list(c.recs[i]["f"].get(f))}
+    near = {x for i in ids if i in c.recs for x in links(i)} | {i for i in c.recs if links(i) & ids}
+    out = {}
+    for e in c.log:
+        i = e.get("id")
+        if i in gone or i in c.purged or e["op"] not in ("act", "task", "put") or c._final(i) in ids:
+            continue
+        for k, v in [("", e.get("text"))] if e["op"] == "act" else [(k, x) for m in ("set", "add") for k, y in (e.get(m) or {}).items() for x in as_list(y)]:
+            if e["op"] == "put":
+                r = c.recs.get(i)
+                k = c.fld_was.get(r["o"], {}).get(k, k) if r else k
+                if r and c.objects.get(r["o"], {"fields": {}})["fields"].get(k, {}).get("type") != "text":
+                    continue
+            if (e["op"] != "task" or k == "title") and first_name_in(firsts, others, v):
+                x = c.acts.get(i) or c.tasks.get(i) or c.recs.get(i)
+                on = {c._final(z) for z in as_list(e.get("on")) + as_list((x or {}).get("on"))} | ({c._final(i)} if e["op"] == "put" else set())
+                note = "%s %s" % (c.local_day(e.get("at") or e["t"]), e["kind"]) if e["op"] == "act" else "task" if e["op"] == "task" else "%s of '%s'" % (k, c.title(i) if i in c.recs else i)
+                now = x and not x["deleted"] and (e["op"] != "put" or v in as_list(x["f"].get(k))) and (e["op"] != "task" or x.get("title") == v)
+                out[i, k] = (0 if on & ids else 3 if on & set(alike) else 1 if on & near else 2, "%s  %s%s: %s" % (i, note, "" if now else " (deleted, or since changed)", re.sub(r"\s+", " ", v)[:160]))
+    return [x for _, x in sorted(out.values(), key=lambda x: x[0])], alike
+
+
 def cmd_purge(a, c):
     """Erase a record for good, history included. For deletion requests."""
+    if any(e["op"] in ("act", "task") and e["id"] == a.ref for e in c.log):
+        return purge_note(a, c)
     puts = [e for e in c.log if e["op"] == "put"]
     if a.ref in c.recs:
         i = c._final(a.ref)
@@ -3878,6 +4115,17 @@ def cmd_purge(a, c):
     old = sorted({c._final(e["id"]) for e in c.log if e.get("id") and e["id"] not in gone and mentions(terms, [e.get("text"), *(v for k in ("set", "add") for v in (e.get(k) or {}).values())])} - set(rest) - set(also))
     if old:
         print("an earlier version of these carries it, and history keeps earlier versions: " + ", ".join(old[:20]) + (" and %d more" % (len(old) - 20) if len(old) > 20 else ""))
+    known = set(rest) | set(also) | set(old)
+    names = {v for k, v in said if k == ob["title"] or re.match(r"(first|given|preferred|nick)_?name$|goes_by$", k)} | {name}
+    maybe, alike = maybe_them(c, o, ids, gone | known, names)
+    if maybe:
+        print("may mean them by first name alone. Not erased, and nothing proves it: show the user each one and ask. purge <id> erases a note or a task; a record's field can be changed with set, but its history keeps the old words")
+        for x in maybe[:20]:
+            print("  " + x)
+        if len(maybe) > 20:
+            print("  and %d more" % (len(maybe) - 20))
+        if alike:
+            print("  %d other(s) here have that first name too: %s" % (len(alike), ", ".join("'%s'" % c.title(z) for z in alike[:5])))
     if not a.confirm:
         raise Blocked("nothing erased. This can't be undone; add --confirm once the owner agrees.")
     calls = own_calls(c.root)
@@ -3966,8 +4214,8 @@ def main(argv=None):
     cmd("merge", "merge two records; the first survives", A("keep"), A("drop"), A("--note", action="store_true", help="keep what the dropped record said differently in a note on the first"), SRC, DRY)
     cmd("delete", "hide a record, activity or task; restore brings it back", A("ref"))
     cmd("restore", "bring back something deleted", A("ref"))
-    cmd("purge", "erase a record and its history for good", A("ref"), A("--confirm", action="store_true"))
-    cmd("import", "import a spreadsheet: CSV, .xlsx or a JSON list; without --map, just look at it", A("object", help="an object, or activities, or tasks"), A("file"), A("--map"), A("--sheet", help="which sheet of an Excel file"),
+    cmd("purge", "erase a record, a note or a task and its history for good", A("ref"), A("--confirm", action="store_true"))
+    cmd("import", "import a spreadsheet: CSV, .xlsx or a JSON list; without --map, just look at it", A("object", help="an object, or activities, or tasks"), A("file"), A("--map"), A("--sheet", help="which sheet of an Excel file"), A("--encoding", help="how its letters are written, if the look says names look wrong: mac_roman, cp1250"),
         A("--keep-going", action="store_true", help="bring in records with values that can't be read; those go into a note"), A("--on-match", choices=["error", "skip", "fill", "update"], default="fill"),
         A("--create-links", action="store_true"), F, DRY)
     cmd("pull", "bring in what another system says, from its saved pages: pull hubspot contact p1.json p2.json --map m.json; without --map, just look at them", A("system"), A("object"), A("pages", nargs="+"), A("--map"),

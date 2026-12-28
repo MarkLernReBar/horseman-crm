@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 BIG = 600 * 1024 * 1024
-KEYS = {"field", "values", "join", "system", "object", "split"}
+KEYS = {"field", "values", "join", "system", "object", "split", "cents"}
 HISTORY = {"activities": ("on", "text", "at", "kind", "by"), "tasks": ("title", "on", "due", "done", "done_at", "at", "owner")}
 GUESS = {"email": "email|e-mail|email address|work email|e-mail 1 - value", "phone": "phone|phone number|mobile|mobile phone number|mobile phone|cell|phone 1 - value",
          "domain": "domain|company domain name|website|website url|url", "name": "name|full name|deal name|opportunity name|company name|company|account name|organization name",
@@ -24,6 +24,12 @@ CLOSED = re.compile(r"^(done|completed?|closed|yes|true|1)$")
 TOLD = re.compile(r"^(call|email|meeting) (notes|body|outcome|duration.*|direction|title|subject|start time|end time)$")  # columns that only an export of calls, emails or meetings has
 OPEN = ("", "no", "false", "0", "open", "to do", "todo", "not done", "not started", "pending", "planned", "waiting", "waiting on someone else", "in progress", "deferred")
 OWN_ID = ("record id", "record id contact", "record id company", "record id deal", "id")
+NAMES = {  # columns whose name says too little, or too much, for the guesses above
+    "attio": {"email addresses": "email", "phone numbers": "phone", "domains": "domain", "deal name": "name", "associated company": "company", "associated people": "person", "last interaction when": "last interaction",
+              "primary location city": "city", "primary location region state": "state", "primary location state": "state", "primary location country": "country", "primary location postcode": "postcode", "primary location street address": "address"},
+    "close": {"lead id": "company id", "lead name": "company", "status label": "status", "user name": "owner", "date won": "close date", "date lost": "lost time", "value formatted": "amount", "organization id": "", "value currency": "currency",
+              "emails": "email", "phones": "phone", "primary email": "email", "primary phone": "phone"}}
+LEAD = {"id": "company id", "primary contact name": "name", "primary contact title": "title", "primary contact emails": "email", "primary contact phone": "phone", "date created": "date created"}  # a Close lead, looked at as its first contact
 
 
 def key(s):
@@ -119,15 +125,56 @@ def _xlsx(path, sheet, Err):
 codecs.register_error("crm_stray", lambda x: (x.object[x.start:x.end].decode("cp1252", "replace"), x.end))
 
 
-def _text(raw):
+def _known(raw):
+    """Is it UTF-8 or UTF-16, whole or with a damaged byte or two? Then nothing about its letters is a guess."""
+    near = raw.decode("utf-8", "replace") if raw[:2] not in (b"\xff\xfe", b"\xfe\xff") else ""
+    return near.encode("utf-8") == raw or not near or near.count("\ufffd") < sum(1 for x in near if x > "\x7f" and x != "\ufffd")
+
+
+ODD = re.compile("(?<=[A-Za-z])[\x81\x8d\x8f\x90\x9d](?=[a-z]|\\b)|(?<![^\\s,;\"])\x81(?=[a-z])"  # cp1252 has nothing there
+                 "|(?<=[a-z])[\u017d\u0160\u0178\u0152\xd5](?=[a-z]|\\b)|(?<=[A-Z])[\u017d\u0160\u0178](?=[a-z])|\\b\u0192(?=[a-z])"  # "Ren\u017de", "M\u0178ller", "it\xd5s", "\u0192lodie"
+                 "|(?<=[A-Za-z])[\u2021\u2030\u02c6\xbf\xa7](?=[a-z])|(?<=\xf3)\xbf(?=[a-z])"  # "M\u2021laga", "S\xbfrensen", "R\xf3\xbfa"
+                 "|(?<=[A-Za-z\xf3])[\xb3\xb9](?=[a-z\xea\xf3])|(?<=[a-z][aeiouy])\xb3|\xf8(?=[\xe1\xed\xfd])|\xe8(?=[ei])|\xf1(?=sk)|(?<=[oe]vi)\xe6\\b")  # Polish, Czech and Croatian read as French: "Paw\xb3owski", "Gda\xf1sk"
+WEST = {"mac_roman": re.compile("(?<=[a-z])[\xe0-\xf6\xf8-\xfc]"), "cp1250": re.compile("\xf1(?=[aeiou])|\xe3o\\b|\xf5es\\b|[\xaa\xba]|\xe8(?=[a-z]e)|\xea(?=me|te|t\\b)|\xe5|\xef(?=[a-z])")}  # what no file in that encoding would come out as
+
+
+def letters(path, enc):
+    r"""What to say about a file that doesn't tell how its letters are written, and whether it can hardly be Western Windows: (words, stop).
+    One odd cell never stops a file: "N\u00b0B", "M\u00aaCarmen" and "Fa\u00f1ch" are how people write."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    if enc or raw[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0") or _known(raw):
+        return None, False
+    ways = {x: raw.decode(x, "replace") for x in ("mac_roman", "cp1250")}  # one byte is one letter in each, so places agree
+    text = raw.decode("latin-1").translate({n: bytes([n]).decode("cp1252", "replace").replace("\ufffd", chr(n)) for n in range(128, 160)})
+    words = {}
+    for x in re.finditer(r"[^\s,;|\"]*[^\x00-\x7f\xa0][^\s,;|\"]*", text):
+        words.setdefault(x[0], x.span())
+    odd = {w: [i + x.start() for x in ODD.finditer(w)] for w, (i, _) in words.items()}
+    odd = {w: at for w, at in odd.items() if at}
+    fits = lambda x: sum(ways[x][n] != text[n] and (ways[x][n].islower() or ways[x][n] in "\u2019\u00c5\u00c9") and ways[x][n] != "\u03c0" for at in odd.values() for n in at)
+    other = sorted(ways, key=fits, reverse=True)
+    west = [w for w in words if w not in odd and WEST[other[0]].search(w)]
+    stop = len(odd) > 1 and len(odd) * 8 >= len(words) and len(odd) > len(west) and fits(other[0]) * 5 >= 4 * sum(map(len, odd.values()))
+    if not words:
+        return None, False
+    plain = lambda s: not re.sub(r"[\x00-\x7f\xc0-\xd4\xd6\xd8-\xf4\xf6-\xff]", "", s)
+    spots = [words[w] for w in sorted(words, key=lambda w: (w not in odd, plain(w)))[:4]]  # the unusual ones first: they show most
+    show = lambda t: ", ".join("'%s'" % t[i:j][:40] for i, j in spots)
+    return "This file isn't UTF-8 and doesn't say what it is. Read as Western Windows (cp1252) it says %s%s. --encoding %s reads %s, and --encoding %s reads %s (mac_roman is an older Mac, cp1250 is Central European). " % (
+        show(text), ", which looks wrong" if stop else "", other[0], show(ways[other[0]]), other[1], show(ways[other[1]])) + (
+        "Ask which is right and add it, or save the file as UTF-8; --encoding cp1252 keeps it as it is" if stop else "If the first is right, there is nothing to do; if not, add the one that is"), stop
+
+
+def _text(raw, enc=None):
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16", "replace").lstrip("\ufeff")
     near = raw.decode("utf-8", "replace")
     if near.count("\ufffd") < sum(1 for x in near if x > "\x7f" and x != "\ufffd"):  # UTF-8 with a damaged byte or two: only those are read another way
         return raw.decode("utf-8", "crm_stray").lstrip("\ufeff")
-    for enc in ("utf-8-sig", "cp1252"):
+    for e in ("utf-8-sig", enc or "cp1252"):
         try:
-            return raw.decode(enc)
+            return raw.decode(e)
         except UnicodeDecodeError:
             pass
     return raw.decode("latin-1")
@@ -157,7 +204,7 @@ def thousands(mp, rows, path):
                 return odd[0][0], h, odd[0][1][h], len(odd)
 
 
-def read_table(path, sheet, Err):
+def read_table(path, sheet, Err, enc=None):
     """(columns, rows as dicts with their line number, sheet names)"""
     with open(path, "rb") as f:
         raw = f.read()
@@ -172,7 +219,15 @@ def read_table(path, sheet, Err):
     elif raw[:5] == b"%PDF-" or b"\x00" in raw[:2000].replace(b"\x00\x00", b"\x00") and raw[:2] not in (b"\xff\xfe", b"\xfe\xff"):
         raise Err("that isn't a spreadsheet. It takes CSV, TSV, .xlsx or a JSON list")
     else:
-        text = _text(raw).replace("\x00", "")
+        try:
+            text = _text(raw, enc).replace("\x00", "")
+        except LookupError:
+            raise Err("there is no encoding called '%s'. Common ones: cp1252, mac_roman, cp1250, cp1251" % enc)
+        if enc and not _known(raw):
+            try:
+                raw.decode(enc)
+            except UnicodeError:
+                raise Err("that file can't be %s: some of its letters don't exist there. Try another, or save it as UTF-8" % enc)
         if text.lstrip()[:1] in "[{" and text.strip():
             try:
                 x = json.loads(text)
@@ -232,7 +287,16 @@ def origin(heads, rows=()):
         return "pipedrive", pre.most_common(1)[0][0].lower()
     if heads[:1] == ["id"] and "created_at" in heads + ["created_at"] * ("about" in heads) and rows and all(re.match(r"[a-z][a-z0-9_]*_[2-9a-hjkmnp-tv-z]{9}$", r["id"]) for _, r in rows):
         return "horseman", None  # what "crm.py export" writes
+    is_id = lambda h, like: any(r[h] for _, r in rows) and all(re.fullmatch(like, r[h]) for _, r in rows if r[h])
+    own = next((h for h in heads if key(h) in OWN_ID), None)
     kind = lambda *marks: next((k for k, need in marks if any(n in heads for n in need)), None)
+    if own and is_id(own, r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}") and key(own) == "record id":
+        return "attio", kind(("deal", ["Deal name", "Deal stage", "Deal value"]), ("contact", ["Email addresses", "Job title"]), ("company", ["Domains"]))
+    if own and is_id(own, r"rec[A-Za-z0-9]{14}"):  # Airtable gives its ids only through a RECORD_ID() column
+        return "airtable", None
+    if any(key(h) in ("id", "lead id") and is_id(h, r"(lead|oppo|cont)_\w{20,}") for h in heads):
+        first = next((r[own][:4] for _, r in rows if r[own]), "") if own else ""
+        return "close", {"lead": "company", "oppo": "deal", "cont": "contact"}.get(first)
     if "Record Id" in heads:
         return "zoho", kind(("deal", ["Deal Name"]), ("contact", ["Last Name", "Contact Owner"]), ("company", ["Account Owner"]))
     if "Id" in heads and any(h in heads for h in ("IsDeleted", "OwnerId", "AccountId", "WhoId", "StageName", "CreatedById")):
@@ -247,7 +311,8 @@ def label(h, system, kind):
     m = re.match(r"(\w+) - (.+)", h) if system == "pipedrive" else None
     if m:
         h = m[2] if m[1].lower() == kind else m[1] + " " + m[2]
-    return key(re.sub(r"([a-z])([A-Z])", r"\1 \2", h) if system == "salesforce" else h)
+    k = key(re.sub(r"([a-z])([A-Z])", r"\1 \2", h) if system == "salesforce" else h[7:] if system == "close" and h[:7] == "custom." else h)
+    return NAMES.get(system, {}).get(k, k)
 
 
 def same(ob):
@@ -257,8 +322,10 @@ def draft(m, c, o, heads, rows):
     """A first map. "?" marks what a person or Claude must decide."""
     fs = c.objects[o]["fields"] if o not in HISTORY else {k: {"type": "person" if k == "owner" else "text"} for k in HISTORY[o]}
     system, kind = origin(heads, rows)
-    moved = system in ("pipedrive", "zoho", "salesforce")
+    moved = system in ("pipedrive", "zoho", "salesforce", "attio", "close")
     lab = {h: label(h, system, kind) for h in heads}
+    if system == "close" and kind == "company" and o in SAME[1]:
+        lab = {h: LEAD.get(key(h), "") for h in heads}
     out, used, by = {}, set(), {lab[h]: h for h in reversed(heads)}
     t = c.objects[o]["title"] if o not in HISTORY else None
     if kind == "contact role":  # who is on each deal: one row per person, and the deal is here already
@@ -266,6 +333,10 @@ def draft(m, c, o, heads, rows):
         return {**({"IsDeleted": {"field": "@skip", "values": {"1": "yes", "true": "yes"}}} if "IsDeleted" in heads else {}), "OpportunityId": "@id:salesforce", **({"ContactId": {"field": f, "system": system}} if f else {})}
     if moved or system:
         old_ids(c, o, fs, t, system, lab, out, used, rows)
+    if system == "close" and "amount" in by and any(r[by["value"]] for _, r in rows if "value" in by):  # a bare number, where the other says "$50 monthly"
+        shown = by.pop("amount")
+    else:
+        shown = None
     part, pipe = pipeline(c, o, by, rows)
     if part:
         out[pipe] = {"field": "@skip", "values": part}
@@ -277,6 +348,10 @@ def draft(m, c, o, heads, rows):
     else:
         conv = None
     linked = any(d["type"] == "link" and set(same(x)) & set(SAME[0]) for d in fs.values() for x in m.as_list(d.get("to")))
+    person = o in same("contact") and not {"name", "full name", o, o + " name"} & set(by) or not any(k.endswith("name") or k == o or k in SAME[0] for k in by)
+    word = lambda h: not any(re.search(r"[\d@]", r[h]) for _, r in rows)
+    if person and "first" in by and "last" in by and word(by["first"]) and word(by["last"]):  # they may also be dates: first and last spoken to
+        by = {"first name": by["first"], "last name": by["last"], **by}
     if t and "first name" in by and "last name" in by:
         out[by["first name"]], out[by["last name"]] = t, {"field": t, "join": " "}
         used.add(t)
@@ -300,7 +375,8 @@ def draft(m, c, o, heads, rows):
                     out[h] = {"field": f, "values": {v: c._person(v) or "?" for v in vs}}
             if d["type"] in ("choice", "stage"):
                 ops = [m.opt_name(x) for x in d["options"]]
-                vs = sorted({x.strip() for r in live for x in (r[h].split(";") if d.get("many") else [r[h]]) if x.strip()})  # "A;B" is two answers
+                sep = "," if d.get("many") and commas(d, [r[h] for r in live], lambda v: v.lower() in [x.lower() for x in ops]) else ";"
+                vs = sorted({x.strip() for r in live for x in (cut(r[h], sep) if d.get("many") else [r[h]]) if x.strip()})  # "A;B" is two answers
                 ends = {x["kind"]: x["name"] for x in reversed(d["options"]) if isinstance(x, dict) and x.get("kind") in ("won", "lost")}
                 if len(vs) <= 40 and any(v.lower() not in [x.lower() for x in ops] for v in vs):
                     out[h] = {"field": f, "values": {v: next((x for x in ops if key(x) == key(v)), None)
@@ -315,7 +391,7 @@ def draft(m, c, o, heads, rows):
             elif h not in out and not (conv and k == "amount") and len(money) == 1 and money[0] not in used and (re.search(r"[$\u20ac\u00a3]", h) or set(k.split()) & {"price", "quote", "amount", "value", "cost", "total", "budget", "fee"}):
                 out[h] = money[0]
                 used.add(money[0])
-            elif h not in out and k in ("last activity date", "last activity", "last activity time", "last contacted", "last contact", "last contact date"):
+            elif h not in out and k in ("last activity date", "last activity", "last activity time", "last contacted", "last contact", "last contact date", "last interaction"):
                 out[h] = "@last"
             elif h not in out and k in ("notes", "note", "comments", "comment", "remarks", "details") + (("description",) if moved else ()) and any(r.get(h) for _, r in rows):
                 out[h] = "@note"
@@ -344,6 +420,20 @@ def draft(m, c, o, heads, rows):
                         used.add(f)
                         out[h] = dict({"field": f, "system": "hubspot" if k.startswith("associated") else "old"}, **({"object": ob} if not t else {}))
                     break
+    for h, x in list(out.items()):  # several in one cell, parted by commas
+        d = fs.get(x if isinstance(x, str) else x.get("field") if isinstance(x, dict) else None)
+        if t and d and h in heads and (isinstance(x, str) or not set(x) & {"join", "split"}):
+            ids = isinstance(x, dict) and "system" in x
+            if system == "attio" and d["type"] == "link" and d.get("many") and any("," in r[h] for r in live) or commas(dict(d, type="id") if ids else d, [r[h] for r in live], lambda v: d["type"] == "link" and c.lookup(v, d["to"])):
+                out[h] = dict(x if isinstance(x, dict) else {"field": x}, split=",")
+    if system == "close" and t:
+        for h, x in out.items():  # their API counts in cents, and nothing they publish says what this file does
+            if lab[h] == "value" and isinstance(x, str) and fs.get(x, {}).get("type") == "money" and all(re.fullmatch(r"-?\d*", r[h]) for r in live):
+                num = lambda v: float(re.sub(r"[^\d.]", "", v) or 0) if v.count(".") < 2 else 0
+                pairs = [(int(r[h]), num(r[shown])) for r in live if r[h].strip("-0") and r[shown]] if shown else []
+                out[h] = {"field": x, "cents": True if any(abs(abs(a) / 100 - b) < .005 for a, b in pairs) else False if any(abs(a) == b for a, b in pairs) else "?"}
+            elif lab[h] == "amount" and isinstance(x, str) and any(re.search(r"\d [a-z]", r[h]) for r in live):  # "$50.50 monthly"
+                out[h] = {"field": x, "values": {v: re.sub(r"(?<=\d) [a-z][a-z -]*$", "", v) for v in sorted({r[h] for r in live}) if re.search(r"\d [a-z]", v)}}
     for h in heads:
         k = lab[h]
         mine = "@id:" + (system or "old")
@@ -355,6 +445,47 @@ def draft(m, c, o, heads, rows):
             elif k in OWN_ID and not any(str(x).startswith("@id:") for x in out.values()):
                 out[h] = mine
     return out
+
+
+def cut(v, sep):
+    """One cell, cut at its separator. Airtable puts a quote mark around a name that has a comma of its own."""
+    if sep != "," or '"' not in v:
+        return v.split(sep)
+    return next(csv.reader([re.sub(r"[\r\n]+", " ", v)], skipinitialspace=True), [])
+
+
+def commas(d, vs, known):
+    """Do these cells hold several values with commas between them? Only what each kind of value can prove."""
+    vs = [v for v in vs if "," in v]
+    parts = [x.strip() for v in vs for x in cut(v, ",") if x.strip()]
+    if not vs or any(";" in v for v in vs):
+        return False
+    if d["type"] in ("choice", "link"):
+        return bool(d.get("many")) and not any(known(v) for v in vs if len(cut(v, ",")) > 1) and (d["type"] == "choice" or any(known(x) for x in parts))
+    good = {"email": r"[^@\s]+@[^@\s]+", "phone": r"(\D*\d){7,}\D*", "domain": r"\S+\.\S+", "id": r"[\w-]{6,}"}.get(d["type"])
+    return bool(good) and all(re.fullmatch(good, x) for x in parts)
+
+
+def whole(c, vs, to):
+    """Names cut at every comma, with those put together again that are one name here: "Birch, Sons & Co"."""
+    out = []
+    while vs:
+        n = next((k for k in range(min(len(vs), 6), 1, -1) if len(c.lookup(", ".join(vs[:k]), to)) == 1), 1)
+        out.append(", ".join(vs[:n]))
+        vs = vs[n:]
+    return out
+
+
+ONE = re.compile(r".*:([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|rec[A-Za-z0-9]{14}|(lead|oppo|cont)_\w{20,})")
+
+
+def tagged(ref, here):
+    """The same id as an earlier import wrote it: 0.12 took Attio and Airtable for HubSpot, and Close for "old". Only ids that no two systems could share, so never HubSpot's numbers."""
+    if ONE.fullmatch(ref) and not here(ref):
+        for s in ("hubspot", "old", "attio", "airtable", "close"):
+            if here(s + ref[ref.index(":"):]):
+                return s + ref[ref.index(":"):]
+    return ref
 
 
 def pipeline(c, o, by, rows):
@@ -398,6 +529,7 @@ def old_ids(c, o, fs, t, system, lab, out, used, rows):
         if not t:
             if set(k.split()) & {"deal", "opportunity"}:  # one kind of record there can be several here: new business, renewals
                 ids = {"%s:%s" % (system, x.strip()) for _, r in rows for x in r[h].split(";")}
+                ids = {tagged(i, lambda y: any(c.exts.get((x, y)) for x in c.objects)) for i in ids}
                 hold = [x for x in c.objects if c.stage_of[x] and any((x, i) in c.exts for i in ids)]
                 if len(hold) > 1 or hold and not ob:
                     out[h] = [{"field": "on", "system": system, "object": x} for x in hold]
@@ -414,7 +546,7 @@ def old_ids(c, o, fs, t, system, lab, out, used, rows):
 
 
 def ways(m, c, o, fs, t, system, lab, by, out, used, rows):
-    """What Pipedrive, Zoho and Salesforce each do in their own way."""
+    """What Pipedrive, Zoho, Salesforce, Attio and Close each do in their own way."""
     says = lambda h: sorted({r[h] for _, r in rows if r.get(h)})
     gone = by.get("is deleted")
     if gone:
@@ -452,6 +584,15 @@ def ways(m, c, o, fs, t, system, lab, by, out, used, rows):
         out[by["title"]] = t
         used.add(t)
     sf, st = c.stage_of.get(o), by.get("status")
+    if system == "close" and "company" in by and t not in used and c.stage_of.get(o):  # a deal has no name there but its lead's
+        out[by["company"]] = [out[by["company"]], t] if by["company"] in out else t
+        used.add(t)
+    if system == "close" and sf and isinstance(out.get(st), dict) and "status type" in by:  # a status can be called anything, and its type says how it ended
+        ends, ty = {x["kind"]: x["name"] for x in reversed(fs[sf]["options"]) if isinstance(x, dict) and x.get("kind") in ("won", "lost")}, by["status type"]
+        for v, x in out[st]["values"].items():
+            kinds = {key(r[ty]) for _, r in rows if r[st] == v}
+            if x == "?" and len(kinds) == 1:
+                out[st]["values"][v] = ends.get(kinds.pop(), "?")
     if system == "pipedrive" and sf and st:
         # a deal that was won or lost keeps its last open stage beside that, so Status speaks first
         ends = {x["kind"]: x["name"] for x in reversed(fs[sf]["options"]) if isinstance(x, dict) and x.get("kind") in ("won", "lost")}
@@ -463,7 +604,7 @@ def ways(m, c, o, fs, t, system, lab, by, out, used, rows):
         out.clear()
         out.update({st: {"field": sf, "values": to}}, **rest)
     cd = next((f for f in ("close_date", "closed", "closed_on") if fs.get(f, {}).get("type") == "date"), None)
-    if system == "pipedrive" and cd:  # the day it really closed, before the day it was expected to
+    if system in ("pipedrive", "close") and cd:  # the day it really closed, before the day it was expected to
         ex = [h for h, x in out.items() if x == cd]
         for h in ex:
             del out[h]
@@ -485,7 +626,10 @@ def glance(m, heads, rows, sheets, guess, first):
 
 def look(a, m):
     """What is in a file, before there is a CRM to put it in."""
-    heads, rows, sheets = read_table(a.file, a.sheet, m.CrmError)
+    heads, rows, sheets = read_table(a.file, a.sheet, m.CrmError, a.encoding)
+    said, _ = letters(a.file, a.encoding)
+    if said:
+        print(said)
     glance(m, heads, rows, sheets, {}, "%d rows. There is no CRM here yet, so this only shows what is in the file. Design one around it, then import." % len(rows))
 
 
@@ -503,6 +647,8 @@ def check_map(m, c, o, mp, heads):
             errs.append("the file has no column '%s'.%s" % (h, m.close(h, heads)))
         elif not isinstance(f, str) or not f or set(t) - KEYS or not isinstance(t.get("values") or {}, dict) or any(not isinstance(t.get(k, "x"), str) for k in ("join", "system", "object", "split")):
             errs.append("'%s': write a field name, or {\"field\": ..., with any of %s}" % (h, ", ".join(sorted(KEYS - {"field"}))))
+        elif t.get("cents") not in (None, True, False):
+            errs.append("'%s': nothing in the file says whether 300000 is 300,000 or 3,000.00. Compare one amount with the old CRM, then write \"cents\": true or \"cents\": false" % h)
         elif f.startswith("@"):
             if f != "@skip" and (o in HISTORY and not f.startswith("@id:") or f not in ("@at", "@note", "@last")) and not re.match(r"^@id:[a-z][a-z0-9_-]*$", f):
                 errs.append("'%s': '%s' isn't one of the special targets. They are @at (when it began), @note (kept as a note on the record), @last (when they were last in touch), @skip (leave the row out) and @id:hubspot (its id there)" % (h, f))
@@ -546,9 +692,15 @@ def values(t, v):
         v = v if isinstance(v, str) else str(v)
     elif t.get("values") and ";" in v and t.get("d", {}).get("many") and not t.get("split"):  # several in one cell, each with its new name
         return list(dict.fromkeys(y for x in v.split(";") if x.strip() for y in values(t, x.strip())))
-    v = re.sub(r"\s*\((?:https?://)?(?:www\.)?notion\.so/[^)]*\)", "", v)
+    v, ty = re.sub(r"\s*\((?:https?://)?(?:www\.)?notion\.so/[^)]*\)", "", v), t.get("d", {}).get("type")
+    if ty == "bool" and v.lower() == "checked" or ty == "link" and not t.get("split") and re.fullmatch(r'"[^"]*,[^"]*"', v):  # how Airtable writes a ticked box, and a name with a comma
+        v = "yes" if ty == "bool" else v[1:-1]
+    if t.get("cents") and re.fullmatch(r"-?\d+", v):
+        v = "%.2f" % (int(v) / 100)
     many = t.get("d", {}).get("many") or t["field"] == "on"
-    vs = [x.strip() for x in v.split(t.get("split") or ";")] if many or t.get("system") or t.get("split") else [v]
+    vs = [x.strip() for x in cut(v, t.get("split") or ";")] if many or t.get("system") or t.get("split") else [v]
+    if t.get("split") and t.get("values"):
+        vs = [str(t["values"].get(x.lower(), x) or "") for x in vs]
     vs = [x for x in vs if x]
     return ["%s:%s" % (t["system"], x) for x in vs] if t.get("system") else vs
 
@@ -559,18 +711,23 @@ def cmd_import(a, c, m):
     Err = m.CrmError
     o = a.object if a.object in HISTORY else c.obj(a.object)
     try:
-        heads, rows, sheets = read_table(a.file, a.sheet, Err)
+        heads, rows, sheets = read_table(a.file, a.sheet, Err, a.encoding)
     except MemoryError:
         raise Err("that file is too big to read at once; split it")
     if not heads or not rows:
         raise Err("no table in that file%s" % ("; it has these sheets: " + ", ".join(sheets) if len(sheets) > 1 else ""))
+    spelt, stop = letters(a.file, a.encoding)
+    if stop and a.map:
+        raise Err(spelt)
+    if spelt:
+        print(spelt)
     into = swallowed(heads, rows)
     if into:
         print("LOOK AT LINE %d: its '%s' holds whole rows of the table, so a quote mark was probably opened there and never closed. The rows inside it are not imported as rows. Fix the file first" % into)
     if not a.map:
         g = draft(m, c, o, heads, rows)
         system, kind = origin(heads, rows)
-        said = "" if not system else " It looks like %s export%s." % ({"hubspot": "a HubSpot", "zoho": "a Zoho CRM", "salesforce": "a Salesforce", "pipedrive": "a Pipedrive", "horseman": "this plugin's own"}[system],
+        said = "" if not system else " It looks like %s export%s." % ({"hubspot": "a HubSpot", "zoho": "a Zoho CRM", "salesforce": "a Salesforce", "pipedrive": "a Pipedrive", "attio": "an Attio", "close": "a Close", "airtable": "an Airtable", "horseman": "this plugin's own"}[system],
                                                                    "" if not kind else " of " + {"company": "companies", "person": "people", "activity": "activities"}.get(kind, kind + "s"))
         glance(m, heads, rows, sheets, g, "%d rows.%s Nothing imported: this is a look at the file. Write a map and run again with --map." % (len(rows), said))
         past = kind in ("activity", "note")
@@ -579,6 +736,8 @@ def cmd_import(a, c, m):
                 print("\nThis says who is on each deal. Import it into the object the deals went into, after them and after the people: each row adds one contact.")
             else:
                 print("\nThis says who is on each deal. Look at it as the object the deals went into, not as '%s'." % o)
+        elif system == "close" and kind == "company" and o in SAME[1]:
+            print("\nA Close lead is a company with its first contact. Import this file as the company first. Export the type Contacts too, if you can: it has everyone, and then this second look isn't needed.")
         elif kind and (past != (o in HISTORY) or not past and same(o) in SAME and same(o) != same(kind)):
             print("\nThese are not %s records, by the look of it. Check that this is the right file for '%s'." % (o, o))
         if o in HISTORY and any(isinstance(y, dict) and y["field"] == "@skip" for x in g.values() if isinstance(x, list) for y in x):
@@ -641,6 +800,10 @@ def cmd_import(a, c, m):
             vs = [x[9:] if x[:9] == "horseman:" and x[9:] in c.recs else x for x in values(t, r[h])] if r[h] else []
             if not vs:
                 continue
+            if t.get("d", {}).get("type") == "link" and t.get("split") == "," and not t.get("system") and len(vs) > 1:
+                vs = whole(c, vs, t["d"]["to"])
+            if t.get("system"):
+                vs = [tagged(x, lambda y: any(c.exts.get((z, y)) for z in c.objects)) for x in vs]
             many = f in ("on", "@last", "@note") or f.startswith("@id:") or t.get("d", {}).get("many") or "join" in t
             had = at if f == "@at" else vals.get(f)
             over = [] if many else [x for x in (vs if had else vs[1:]) if alike(t, x) != alike(t, had or vs[0])]
@@ -653,7 +816,9 @@ def cmd_import(a, c, m):
             elif f == "@last":
                 last.append(vs[0])
             elif f.startswith("@id:"):
-                ext += [f[4:] + ":" + x for x in vs]
+                for x in vs:
+                    x = f[4:] + ":" + x
+                    ext += dict.fromkeys([tagged(x, lambda y: y in seen if o in HISTORY else c.exts.get((o, y))), x])  # found by the old one, and the new one kept with it
             elif f == "on" and o in HISTORY:
                 vals.setdefault("on", []).extend((x, t.get("object"), h) for x in vs)
             elif t.get("d", {}).get("many"):
@@ -770,7 +935,7 @@ def cmd_import(a, c, m):
         if wrong:
             print("%d phone numbers in the CRM have something else run into them, from an import by an older version. If the number below each is right, run its line:" % len(wrong))
             for line, i, f, y, x in wrong[:20]:
-                first = re.split(r"[A-Za-z]", x)[0].strip(" ,;:/(")
+                first = re.split(r"[A-Za-z]", x)[0].strip(" ,;:/").rstrip(" (")
                 print("  '%s' [%s] %s is %s; line %d says '%s'\n      crm.py set %s %s=\"%s\"" % (c.title(i)[:60], i, f, y, line, x[:60], i, f, first if len(re.sub(r"\D", "", first)) > 6 else "THE NUMBER"))
             if len(wrong) > 20:
                 print("  and %d more" % (len(wrong) - 20))
@@ -892,7 +1057,11 @@ def bare(c, m, o, i, j):
     named = [x for x in c.titles.get((o, m.norm_title(c.title(i))), []) if x in c.recs and not c.recs[x]["deleted"]]
     if sum(len(pinned(c, m, o, x)) > 1 for x in named) > 1:
         return None
-    out = ["only the name speaks for one"] * (max(len(a), len(b)) < 2 and not any(a[f] & b[f] for f in a if f in b)) + ["%d records have this name" % len(named)] * (len(named) > 2)
+    if a and b and not set(a) & set(b):
+        out = ["only the name links them: one has just %s, the other %s" % tuple(", ".join(x) for x in sorted((a, b), key=len))]
+    else:
+        out = ["only the name speaks for one"] * (max(len(a), len(b)) < 2 and not any(a[f] & b[f] for f in a if f in b))
+    out += ["%d records have this name" % len(named)] * (len(named) > 2)
     for f, d in fs.items():
         x, y = (c.recs[z]["f"].get(f) for z in (i, j))
         if f not in a and f not in b and f != c.objects[o]["title"] and d["type"] != "formula" and x not in (None, "", [], 0, False) and y not in (None, "", [], 0, False) and x != y:

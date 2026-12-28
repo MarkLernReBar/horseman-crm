@@ -14,7 +14,7 @@ SPECIAL = {"@id": "its id there", "@at": "when it began", "@skip": "leave the ro
            "@like": "only to find a record it may be, such as a billing address"}
 KEYS = {"field", "values", "join", "split", "system", "cents", "sum"}
 AUTO = {"hs_merged_object_ids": "@merged", "hs_calculated_merged_vids": "@merged", "MasterRecordId": "@into", "archived": "@gone", "IsDeleted": "@gone", "deleted": "@gone",
-        "deal_currency_code": "@currency", "CurrencyIsoCode": "@currency", "currency": "@currency", "currency_code": "@currency"}
+        "deal_currency_code": "@currency", "CurrencyIsoCode": "@currency", "currency": "@currency", "currency_code": "@currency", "value_currency": "@currency"}
 IDS = ("id", "Id", "ID", "hs_object_id", "Record ID", "Record Id", "record_id")
 FRIEND = {"dealname": "Deal Name", "dealstage": "Deal Stage", "closedate": "Close Date", "jobtitle": "Job Title", "firstname": "First Name", "lastname": "Last Name", "hubspot_owner_id": "Owner",
           "mobilephone": "Mobile Phone Number", "numberofemployees": "Number of Employees", "FirstName": "First Name", "LastName": "Last Name", "StageName": "Stage", "CloseDate": "Close Date", "OwnerId": "Owner"}
@@ -174,7 +174,7 @@ def draft(m, c, o, system, cols, rows, linked):
         f = to["field"] if isinstance(to, dict) else to
         if not to or isinstance(to, list) or str(f).startswith("@") and f != "@at" or f in fs and fs[f].get("from", system) != system:
             continue
-        out[h] = to
+        out[h] = {"field": f, "cents": True} if system == "close" and h == "value" and fs.get(f, {}).get("type") == "money" else to  # Close's API counts in cents
         if f in fs and fs[f]["type"] == "link":
             out[h] = {"field": f, "system": system}
     for h in linked:
@@ -447,10 +447,12 @@ class Pull:
 
     def seen(self):
         """{record: {field: last value seen from this system}} from the log, and "@id": which of its ids there it follows."""
-        c, out, was = self.c, {}, self.c.fld_was[self.o]
+        c, out, was, opts = self.c, {}, self.c.fld_was[self.o], self.c.opts_was[self.o]
         for e in c.log:
             if e["op"] != "put" or not str(e.get("src") or "").startswith(self.pre) or e["tx"] in c.undone or e["id"] in c.purged:
                 continue
+            if opts:
+                e = dict(e, **{x: {k: self.m.renamed(opts.get(was.get(k, k), {}), v) for k, v in e[x].items()} for x in ("set", "add", "rm", "seen") if isinstance(e.get(x), dict)})
             for b in (out.setdefault(c._final(e["id"]), {}), self.each.setdefault(e["src"], {})):
                 for k, v in (e.get("set") or {}).items():
                     b[was.get(k, k)] = v

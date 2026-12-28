@@ -2,7 +2,7 @@
 name: import
 description: >
   Moves data into a Horseman CRM from a spreadsheet, CSV or an export of HubSpot, Salesforce,
-  Pipedrive, Zoho, Attio, Airtable or Notion, and gets data back out. Use when the user says "import
+  Pipedrive, Zoho, Attio, Close, Airtable or Notion, and gets data back out. Use when the user says "import
   my contacts", "move off HubSpot", "migrate from Salesforce", "here's my export", "load this CSV",
   "export my CRM" or "give me this as a spreadsheet".
 ---
@@ -20,8 +20,8 @@ theirs. For more than a few hundred records an export file is more complete than
 
 1. **Look.** `crm.py import <object> <file.csv>` with no map changes nothing, and works before there is a CRM. It shows each column,
    how full it is, its values, and a draft map. It reads CSV, Excel (`--sheet` picks the sheet) and a JSON list, such as
-   what a connector returned. A `?` in the draft is a value you must place before it will run.
-   It says when a file looks like a Pipedrive, Zoho CRM, Salesforce or HubSpot export, and drafts the map in that product's own terms.
+   what a connector returned. If it says the letters are a guess, read the names it shows and add the `--encoding` that is right. A `?` in the draft is a value you must place before it will run.
+   It says when a file looks like a Pipedrive, Zoho CRM, Salesforce, HubSpot, Attio or Close export, and drafts the map in that product's own terms.
    Start from that draft. Then compare the columns that have no guess with the object's fields: opt-outs,
    renewal dates and custom columns are yours to place.
 2. **Decide what not to bring** (`@skip` does it). Old CRMs are mostly dead weight. Say what you see ("2,100 of 3,400
