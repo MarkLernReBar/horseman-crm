@@ -66,21 +66,29 @@ class Checked(Base):
         near = out.split("nearly empty:")[1].split("may be two")[0]
         self.assertRegex(near, r"line 3 'Oak'.*LOOK: traffic 'Offline Sources', not 'Organic Search'\n")
         self.assertRegex(near, r"line 5 'Elm'.*LOOK: .*units '3', not '99'")
-        self.assertRegex(near, r"line 7 'Ash'.*LOOK: only the name speaks for one")
+        self.assertRegex(near, r"line 7 'Ash'.*LOOK: only the name links them: one has just city, the other domain")
         self.assertRegex(near, r"line 9 'Fir'.*LOOK: 3 records have this name")
         self.assertRegex(out, r"1 rows share a name with an earlier row but not its city.*\n  line 12 'Yew'")
         self.ok("batch", self.d + "/out/import-x-merge-nearly-empty.json")
         self.assertEqual(self.rows("SELECT name, count(*) n FROM company GROUP BY 1 ORDER BY 1"), [{"name": "Ash", "n": 1}, {"name": "Elm", "n": 1}, {"name": "Fir", "n": 1}, {"name": "Oak", "n": 1}, {"name": "Yew", "n": 2}])
         self.assertIn("units: 3", " ".join(x["text"] for x in self.rows("SELECT text FROM activities")))
+        self.assertEqual(self.rows("SELECT decision_makers n FROM company WHERE name IN ('Ash', 'Fir', 'Oak') ORDER BY name"), [{"n": 1}, {"n": 1}, {"n": 1}])  # a real count wins over 0
         self.ok("undo")
         self.assertEqual(self.rows("SELECT count(*) n FROM company"), [{"n": 11}])
 
     def test_a_number_an_older_version_ran_together(self):
         self.edit_schema(lambda s: s["objects"]["company"]["fields"].update(phone={"type": "phone"}))
         self.ok("add", "company", "name=Oak", "phone=21255501011", "domain=oak.example"), self.ok("add", "company", "name=Elm", "phone=2125550102", "domain=elm.example")
+        self.ok("add", "company", "name=Ash", "phone=21255501034", "domain=ash.example")
+        self.assertIn('phone="(212) 555-0103"', self.imp("company", "Name,Web,Phone\nAsh,ash.example,(212) 555-0103 (front desk 4)\n", {"Name": "name", "Web": "domain", "Phone": "phone"}, "--keep-going"))
         out = self.imp("company", "Name,Web,Phone\nOak,oak.example,212-555-0101 press 1\nElm,elm.example,212-555-0102 press 2\n", {"Name": "name", "Web": "domain", "Phone": "phone"}, "--keep-going")
         self.assertIn('phone="212-555-0101"', out)
         self.assertRegex(out, r"(?s)1 phone numbers in the CRM have something else.*'Oak' .*21255501011; line 2 says '212-555-0101 press 1'")
+
+    def test_first_and_last_are_a_name(self):
+        for heads, name in (("First,Last,Email", "Jo Ash"), ("Name,Last,Email", "Jo")):
+            out = self.look("contact", heads + "\nJo,Ash,jo@x.com\n")[0]
+            self.assertEqual("join" in out, name == "Jo Ash", out)
 
     def test_addresses_in_a_note_stay(self):
         with open(os.path.join(self.tmp, "x.csv"), "wb") as f:  # the same line ends on every system

@@ -429,12 +429,18 @@ def follow(c, old, m):
                 c.obj(b["object"])
         return True
 
+    ours, anew = [json.loads(json.dumps(starter_views(x))) for x in (old, c)]
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if not f.endswith(".json"):
             continue
         try:
             with open(os.path.join(d, f), encoding="utf-8-sig") as h:
                 spec = json.load(h)
+            if spec == ours.get(f[:-5]):  # nobody changed it since it was made, so it is made again: it holds the stages and their limits
+                if f[:-5] in anew and anew[f[:-5]] != spec:
+                    m.write_json(os.path.join(d, f), anew[f[:-5]])
+                    print("the '%s' view now uses the new design" % f[:-5])
+                continue
             works(spec)
         except m.CrmError:
             new = dict(spec, blocks=[dict(b, **{k: objs.get(b[k], b[k]) if k == "object" else swap(b[k]) for k in ("sql", "left_out", "object") if b.get(k)},

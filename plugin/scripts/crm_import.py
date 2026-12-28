@@ -341,6 +341,8 @@ def draft(m, c, o, heads, rows):
     else:
         conv = None
     linked = any(d["type"] == "link" and set(same(x)) & set(SAME[0]) for d in fs.values() for x in m.as_list(d.get("to")))
+    if "first" in by and "last" in by:  # "Last" alone may be when they last spoke
+        by = {"first name": by["first"], "last name": by["last"], **by}
     if t and "first name" in by and "last name" in by:
         out[by["first name"]], out[by["last name"]] = t, {"field": t, "join": " "}
         used.add(t)
@@ -891,7 +893,7 @@ def cmd_import(a, c, m):
         if wrong:
             print("%d phone numbers in the CRM have something else run into them, from an import by an older version. If the number below each is right, run its line:" % len(wrong))
             for line, i, f, y, x in wrong[:20]:
-                first = re.split(r"[A-Za-z]", x)[0].strip(" ,;:/(")
+                first = re.split(r"[A-Za-z]", x)[0].strip(" ,;:/").rstrip(" (")
                 print("  '%s' [%s] %s is %s; line %d says '%s'\n      crm.py set %s %s=\"%s\"" % (c.title(i)[:60], i, f, y, line, x[:60], i, f, first if len(re.sub(r"\D", "", first)) > 6 else "THE NUMBER"))
             if len(wrong) > 20:
                 print("  and %d more" % (len(wrong) - 20))
@@ -1013,7 +1015,11 @@ def bare(c, m, o, i, j):
     named = [x for x in c.titles.get((o, m.norm_title(c.title(i))), []) if x in c.recs and not c.recs[x]["deleted"]]
     if sum(len(pinned(c, m, o, x)) > 1 for x in named) > 1:
         return None
-    out = ["only the name speaks for one"] * (max(len(a), len(b)) < 2 and not any(a[f] & b[f] for f in a if f in b)) + ["%d records have this name" % len(named)] * (len(named) > 2)
+    if a and b and not set(a) & set(b):
+        out = ["only the name links them: one has just %s, the other %s" % tuple(", ".join(x) for x in sorted((a, b), key=len))]
+    else:
+        out = ["only the name speaks for one"] * (max(len(a), len(b)) < 2 and not any(a[f] & b[f] for f in a if f in b))
+    out += ["%d records have this name" % len(named)] * (len(named) > 2)
     for f, d in fs.items():
         x, y = (c.recs[z]["f"].get(f) for z in (i, j))
         if f not in a and f not in b and f != c.objects[o]["title"] and d["type"] != "formula" and x not in (None, "", [], 0, False) and y not in (None, "", [], 0, False) and x != y:
