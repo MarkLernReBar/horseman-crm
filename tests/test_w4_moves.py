@@ -11,7 +11,7 @@ Where the column names below come from:
 """
 import json, os
 import test_imp2  # not "from": its tests would run twice
-from test_crm import Base
+from test_crm import Base, save
 
 
 def uuid(n):
@@ -94,10 +94,10 @@ class Moves(Base):
 
     def test_a_pull_from_close_counts_in_cents(self):
         p, q = os.path.join(self.tmp, "p.json"), os.path.join(self.tmp, "m.json")
-        test_imp2.save(p, {"data": [{"id": cid("oppo", 1), "lead_name": "Birch", "value": 300000, "status_label": "Won", "status_type": "won"}], "has_more": False})
+        save(p, {"data": [{"id": cid("oppo", 1), "lead_name": "Birch", "value": 300000, "status_label": "Won", "status_type": "won"}], "has_more": False})
         g = json.loads(self.ok("pull", "close", "deal", p).split("to decide):")[1])
         self.assertEqual(g["value"], {"field": "amount", "cents": True})
-        test_imp2.save(q, {"id": "@id", "lead_name": "name", "value": g["value"]})
+        save(q, {"id": "@id", "lead_name": "name", "value": g["value"]})
         self.ok("pull", "close", "deal", p, "--map", q)
         self.assertEqual(self.rows("SELECT amount FROM deal"), [{"amount": 3000}])
 
@@ -161,3 +161,61 @@ class Moves(Base):
         self.put("Name\nRen\u00e9e\n", "mac_roman")
         self.assertIn("there is no encoding called 'macc'", self.imp("company", None, {"Name": "name"}, "--encoding", "macc", code=2))
         self.assertIn("can't be ascii", self.imp("company", None, {"Name": "name"}, "--encoding", "ascii", code=2))
+
+    def test_a_western_file_is_never_stopped(self):
+        odd = ["M\u00aaCarmen L\u00f3pez", "M\u00aaJos\u00e9", "R\u00e9sidence N\u00b0B", "\u00a3two thousand", "N\u00bareg", "Fa\u00f1ch", "Bio\u00c9nergie", "Van\u00d6sterreich", "Acme\u2122s", "Ba\u00e8", "Samu\u00f8", "25 m\u00b2", "Total\u00b3"]
+        plain = ["Ren\u00e9e", "Mu\u00f1oz", "Fran\u00e7ois", "Jo\u00e3o", "S\u00f8ren", "H\u00e9l\u00e8ne"]
+        for names in [[x] for x in odd] + [odd, odd + plain, plain + ["Pawe\u00b3 Ko\u00b3ek"]]:
+            self.put("Name\n" + "\n".join(names) + "\n", "cp1252")
+            out = self.imp("company", None, {"Name": "name"}, "--dry-run")
+            self.assertIn("isn't UTF-8", out)
+            self.assertNotIn("looks wrong", out)
+
+    def test_an_id_an_older_version_called_by_another_name(self):
+        """0.12.2 took Attio and Airtable for HubSpot, and Close for "old"."""
+        for system, old, a, b in (("attio", "hubspot", uuid(1), uuid(2)), ("airtable", "hubspot", "recA1b2C3d4E5f6G7", "recA1b2C3d4E5f6G8"), ("close", "old", cid("oppo", 1), cid("oppo", 2))):
+            head = "id" if system == "close" else "Record ID"
+            text = "%s,Name,Amount\n%s,%s deal,100\n%s,%s deal,200\n" % (head, a, system, b, system)
+            self.assertIn("2 added", self.imp("deal", text, {head: "@id:" + old, "Name": "name", "Amount": "amount"}))
+            g = self.look("deal", None)[1]
+            self.assertEqual(g[head], "@id:" + system)
+            for _ in range(2):
+                self.assertIn("2 rows: 0 added", self.imp("deal", None, g))
+            self.assertEqual(self.rows("SELECT count(*) n, sum(amount) s FROM deal WHERE name = '%s deal'" % system), [{"n": 2, "s": 300}])
+            self.assertIn("1 added", self.imp("activities", "Deal,Note\n%s,Hello\n" % b, {"Deal": {"field": "on", "system": system}, "Note": "text"}))
+            # a link to a record that has only the older tag
+            self.imp("company", "%s,Name\n%s,%s co\n" % (head, a[:-1] + "9", system), {head: "@id:" + old, "Name": "name"})
+            self.imp("contact", "Name,Co\n%s person,%s\n" % (system, a[:-1] + "9"), {"Name": "name", "Co": {"field": "company", "system": system}})
+        self.assertEqual(self.rows("SELECT count(company) n FROM contact"), [{"n": 3}])
+        # a number is only an id where it comes from
+        self.imp("deal", "Id,Name\n7,One\n", {"Id": "@id:hubspot", "Name": "name"})
+        self.assertIn("1 added", self.imp("deal", "Id,Name\n7,Two\n", {"Id": "@id:attio", "Name": "name"}))
+
+    def test_a_pull_from_close_with_its_usual_fields(self):
+        p, q = os.path.join(self.tmp, "p.json"), os.path.join(self.tmp, "m.json")
+        self.imp("company", self.LEADS, self.look("company", self.LEADS)[1])
+        row = lambda n, v, shown, cur: {"id": cid("oppo", n), "organization_id": "orga_1", "value": v, "value_formatted": shown, "value_currency": cur, "value_period": "monthly", "lead_name": "Birch", "lead_id": cid("lead", 1), "status_label": "Won", "status_type": "won"}
+        save(p, {"data": [row(1, 300000, "$3,000", "USD"), row(2, 5050, "$50.50 monthly", "USD"), row(3, 900, "\u20ac9", "EUR")], "has_more": False})
+        g = json.loads(self.ok("pull", "close", "deal", p).split("to decide):")[1])
+        self.assertEqual((g["value"], g["lead_id"]), ({"field": "amount", "cents": True}, {"field": "company", "system": "close"}))
+        save(q, g)
+        self.assertIn("'9.0 EUR'", self.ok("pull", "close", "deal", p, "--map", q))
+        self.assertEqual(self.rows("SELECT d.amount, o.name FROM deal d JOIN company o ON o.id = d.company ORDER BY 1 DESC"), [{"amount": 3000, "name": "Birch"}, {"amount": 50.5, "name": "Birch"}, {"amount": None, "name": "Birch"}])
+
+    def test_close_amounts_as_shown(self):
+        head = "id,lead_name,value_formatted%s\n"
+        g = self.look("deal", head % "" + "%s,Birch,$50.50 monthly\n%s,Birch,\"$1,200\"\n" % (cid("oppo", 1), cid("oppo", 2)))[1]
+        self.imp("deal", None, dict(g, lead_name="name"))
+        self.assertEqual(self.rows("SELECT sum(amount) n FROM deal"), [{"n": 1250.5}])
+        for v, cents in (("120000", True), ("1200", False), ("55", "?")):  # beside each other the two say which it is
+            g = self.look("deal", head % ",value" + "%s,Birch,\"$1,200\",%s\n" % (cid("oppo", 1), v))[1]
+            self.assertEqual(g["value"], {"field": "amount", "cents": cents})
+
+    def test_names_with_a_comma_among_several(self):
+        self.imp("contact", 'Name\n"Fox, Al"\nZoe Ray\n', {"Name": "name"})
+        deals = 'Name,Contacts\nA,"""Fox, Al"""\nB,"Zoe Ray,""Fox, Al"""\n'
+        g = self.look("deal", deals)[1]
+        self.assertEqual(g["Contacts"], {"field": "contacts", "split": ","})
+        self.imp("deal", None, g)
+        self.imp("deal", 'Name,Contacts\nC,"Fox, Al, Zoe Ray"\n', g)
+        self.assertEqual([x["n"] for x in self.rows("SELECT json_array_length(contacts) n FROM deal ORDER BY name")], [1, 2, 2])
