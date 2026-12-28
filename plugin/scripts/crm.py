@@ -130,6 +130,13 @@ def opt_was(d):
     return {w: o["name"] for o in ops if isinstance(o, dict) for w in as_list(o.get("was")) if w not in names}
 
 
+def renamed(was, v):
+    """A value from the log, by the name its option has now."""
+    if isinstance(v, list):
+        return list(dict.fromkeys(was.get(x, x) if isinstance(x, str) else x for x in v)) if any(isinstance(x, str) and x in was for x in v) else v
+    return was.get(v, v) if isinstance(v, str) else v
+
+
 @contextlib.contextmanager
 def folder_lock(root):
     """Stops two local processes interleaving. Best effort: some synced or mounted
@@ -584,6 +591,18 @@ def new_problems(s, old=None):
     for on, o in objs.items():
         if o.get("value") and o["fields"][o["value"]].get("many") and was.get(on) != o:
             e.append("object '%s': \"value\" must name a field that holds one value" % on)
+        for f, d in o["fields"].items():
+            before = ((was.get(on) or {}).get("fields") or {}).get(f) or {}
+            if d["type"] not in ("choice", "stage") or before.get("options") == d["options"]:
+                continue
+            names, seen = {opt_name(x).lower() for x in d["options"]}, {}
+            for x in d["options"]:
+                for w in dict.fromkeys(as_list(x.get("was"))) if isinstance(x, dict) else ():
+                    if w.lower() in names and w.lower() != x["name"].lower():
+                        e.append("%s.%s: '%s' says it \"was\" '%s', which is still an option. Two names can't be swapped: give one of them a name neither has had" % (on, f, x["name"], w))
+                    if seen.get(w.lower(), x["name"]) != x["name"]:
+                        e.append("%s.%s: two options claim to have been '%s'" % (on, f, w))
+                    seen[w.lower()] = x["name"]
         e += ["%s.%s: a deadline holds one value" % (on, f) for f, d in o["fields"].items() if d.get("deadline") and d.get("many") and was.get(on) != o]
     return e
 
@@ -696,6 +715,7 @@ class Crm:
         self.obj_was = {old: n for n, o in self.objects.items() for old in as_list(o.get("was"))}
         self.fld_was = {n: {old: f for f, d in o["fields"].items() for old in as_list(d.get("was"))}
                         for n, o in self.objects.items()}
+        self.opts_was = {n: {f: w for f, d in o["fields"].items() if d["type"] in ("choice", "stage") for w in [opt_was(d)] if w} for n, o in self.objects.items()}
         self.stage_of = {n: next((f for f, d in o["fields"].items() if d["type"] == "stage"), None)
                          for n, o in self.objects.items()}
         self.uniq_of = {n: [f for f, d in o["fields"].items() if d.get("unique")] for n, o in self.objects.items()}
@@ -806,7 +826,8 @@ class Crm:
 
     @functools.cached_property
     def srcs(self):
-        return {ev["src"] for ev in self.log if ev.get("src")}  # undone ones too: a rule that was undone should not fire again
+        # undone ones too: a rule that was undone should not fire again, nor one whose task was erased
+        return {ev["src"] for ev in self.log if ev.get("src")} | {x for x in self.purged if x.startswith("rule:")}
 
     @functools.cached_property
     def used(self):
@@ -905,6 +926,9 @@ class Crm:
             elif ev.get("once"):  # made in two copies that were joined since
                 return
             was = self.fld_was.get(r["o"], {})
+            opts = self.opts_was.get(r["o"])
+            if opts:  # an option that got another name since: whatever wrote the old one, and whenever, meant this one
+                ev = dict(ev, **{m: {k: renamed(opts.get(was.get(k, k), {}), v) for k, v in ev[m].items()} for m in ("set", "add", "rm") if ev.get(m)})
             r["updated"] = ev["t"]
             if ev.get("began") and ev["began"] < r["created"]:  # it can only move back, so two copies agree whichever is read first
                 r["created"] = ev["began"]
@@ -2049,6 +2073,8 @@ class Crm:
     def _act(self, ru, i, src, key, anew=False):
         fill = lambda v: self.fill(i, v)
         for n, a in enumerate(ru["then"]):
+            if key and not anew and same_id(a["add"]["object"] if "add" in a else "task", "%s#%d" % (key, n)) in self.purged:
+                continue
             if "task" in a:
                 op = {"do": "task", "title": fill(a["task"]), "due": "+%dd" % int(a.get("in_days", 0)), "on": [i], "owner": self.task_owner(i, a.get("owner"))}
             elif "set" in a:
@@ -2076,7 +2102,7 @@ class Crm:
                     for f in {self.fld_was.get(self.recs[i]["o"], {}).get(k, k) for m in ("set", "add", "rm") for k in e.get(m) or {}}:
                         self._fire(op, i, "changed", f)
                         if f == self.stage_of.get(self.recs[i]["o"]):
-                            self._fire(op, i, "enters", (e.get("set") or {}).get(f))
+                            self._fire(op, i, "enters", renamed(self.opts_was.get(self.recs[i]["o"], {}).get(f, {}), (e.get("set") or {}).get(f)))
                 elif e["op"] == "act":
                     for x in self.acts.get(e["id"], {"on": []})["on"]:
                         self._fire(op, x, "logged", e["kind"])
@@ -2577,7 +2603,7 @@ def refit(c, nc, d, v, was):
 def schema_diff(c, new):
     """What changes, and what it does to the data that is already there. Also the values to write again so they fit."""
     msgs, risky, again = [], [], []
-    nc = Crm(c.root, still(c, new), new)
+    nc = Crm(c.root, still(c, new), new, c.without)
     nc.db()
     if nc.formula_errors:
         raise CrmError("a formula doesn't work:\n  - " + "\n  - ".join(nc.formula_errors))
@@ -2605,7 +2631,7 @@ def schema_diff(c, new):
                 continue
             wo = {w: x for w, x in opt_was(fn[g]).items() if w in map(opt_name, as_list(d.get("options")))}
             before, after = [[opt_name(x) for x in as_list(z.get("options"))] for z in (d, fn[g])]
-            said = ["rename '%s' to '%s' in %s.%s" % (w, x, t, g) for w, x in wo.items()]
+            said = ["rename '%s' to '%s' in %s.%s (%d records follow)" % (w, x, t, g, sum(w in as_list(v) for v in have)) for w, x in wo.items()]
             said += ["add '%s' to %s.%s" % (x, t, g) for x in after if x not in before and x not in wo.values()]
             said += ["remove '%s' from %s.%s" % (x, t, g) for x in before if x not in after and x not in wo]
             msgs += said if before and after else []
@@ -2615,7 +2641,7 @@ def schema_diff(c, new):
                 try:
                     y = refit(c, nc, fn[g], v, d)
                     now.append(y)
-                    if y != fit(fn[g], v):
+                    if y != nc.recs[r["id"]]["f"].get(g):  # as the log reads by the new design
                         again.append((r["id"], g, y))
                         eg.append((v, y))
                 except ValueError:
@@ -2665,6 +2691,21 @@ def only_adds(old, new, key=None):
     return old == new
 
 
+def keep_names(new, old):
+    """An option that gets a second new name keeps the first old one too, or what the log says from before would be lost."""
+    for o, x in new["objects"].items():
+        y = next((old["objects"][w] for w in [o] + as_list(x.get("was")) if w in old["objects"]), {"fields": {}})
+        for f, d in x["fields"].items():
+            d1 = next((y["fields"][w] for w in [f] + as_list(d.get("was")) if w in y["fields"]), {})
+            if d["type"] not in ("choice", "stage"):
+                continue
+            before, taken = opt_was(d1), {opt_name(z) for z in d["options"]} | {w for z in d["options"] if isinstance(z, dict) for w in as_list(z.get("was"))}
+            for z in d["options"]:
+                more = [w for w, n in before.items() if isinstance(z, dict) and n in as_list(z.get("was")) and w not in taken]
+                if more:
+                    z["was"] = as_list(z["was"]) + more
+
+
 def quoting(c, old):
     """What still names a stage or option by the name it had before this change. It would find nothing now, without a word."""
     gone = {}
@@ -2682,7 +2723,7 @@ def quoting(c, old):
         if fn.endswith(".json"):
             with open(os.path.join(d, fn), encoding="utf-8-sig", errors="replace") as h:
                 texts.append(("the '%s' view" % fn[:-5], h.read()))
-    return ["%s still says '%s', which is now '%s'. Change it there" % (where, w, n) for where, t in texts for w, n in gone.items() if "'%s'" % w in t or '"%s"' % w in t]
+    return ["%s still says '%s', which is now '%s'. Change it there" % (where, w, n) for where, t in texts for w, n in gone.items() if re.search(r"""(['"])(?:!?=\s*)?%s\1""" % re.escape(w), t, re.I)]
 
 
 def cmd_schema(a, c):
@@ -2719,7 +2760,10 @@ def cmd_schema(a, c):
             new = json.load(f)
     if isinstance(new, dict):
         new["format"] = FORMAT
-    errs = validate_schema(new) or new_problems(new, c.schema) + ([x for x in nobody(new) if x not in nobody(c.schema)] if a.action != "revert" else [])
+    errs = validate_schema(new)
+    if not errs:
+        keep_names(new, c.schema)
+    errs = errs or new_problems(new, c.schema) + ([x for x in nobody(new) if x not in nobody(c.schema)] if a.action != "revert" else [])
     if errs:
         raise CrmError("the new schema has problems:\n  - " + "\n  - ".join(errs))
     # what the last change of design wrote again goes back too
@@ -3086,10 +3130,9 @@ ENOUGH = 10  # closed records that went through a stage, before its win rate say
 def win_rates(c, o):
     """For each stage: how many of the records that were in it and are closed now were won, and how many those are."""
     sf, been = c.stage_of[o], {}
-    was = opt_was(c.objects[o]["fields"][sf])
     for _, _, i, f, _, new, _, _ in c.changes:
         if f == sf and isinstance(new, str) and i in c.recs and c.recs[i]["o"] == o and not c.recs[i]["deleted"]:
-            been.setdefault(was.get(new, new), set()).add(i)
+            been.setdefault(new, set()).add(i)
     kinds = {n: [k for k in (c.stage_kind(c.recs[i]) for i in ids) if k in ("won", "lost")] for n, ids in been.items()}
     return {n: (ks.count("won"), len(ks)) for n, ks in kinds.items()}
 
@@ -3240,12 +3283,9 @@ def cmd_pipeline(a, c):
             raise CrmError("%s has no stage field" % n)
         rs = [r for r in c.recs.values() if r["o"] == n and not r["deleted"] and (not own or r["f"].get(person_field(c, n)) == own)]
         since, spent, ch = c.stage_since(), {}, chances(c, n)
-        live, prev, was = {r["id"] for r in rs}, {}, opt_was(c.objects[n]["fields"][sf])
+        live, prev = {r["id"] for r in rs}, {}
         for at, _, i, f, old, new, _, _ in c.changes:
             if f == sf and i in live and not isinstance(new, list) and not isinstance(old, list):
-                old, new = was.get(old, old), was.get(new, new)
-                if old == new:  # the stage got another name
-                    continue
                 if i in prev and prev[i][0] == old:
                     spent.setdefault(old, []).append((c.local_day(at) - c.local_day(prev[i][1])).days)
                 prev[i] = (new, at)
@@ -3415,7 +3455,8 @@ def cmd_check(a, c):
                     continue
                 for x in as_list(v):
                     try:
-                        c.coerce_one(d, x)
+                        if c.coerce_one(d, x) != x and d["type"] in ("choice", "stage"):
+                            raise ValueError("'%s' is not an option. Options: %s" % (x, ", ".join(map(opt_name, d["options"]))))
                     except ValueError as e:
                         add("doesn't fit", "%s '%s' %s: %s" % (r["o"], c.title(i), f, e), i)
         st = c.stage_def(r)
@@ -3929,14 +3970,17 @@ sunny taylor tony van victor violet wade ward will willow""".split())
 HONORIFIC = set("mr mrs ms miss mx dr prof professor sir madam rev the".split())
 
 
+SPOKEN = r"[^\W\d_]+(?:['\u2019](?!(?:ll|re|ve)\b)[^\W\d_]{2,})?"  # O'Neil is one, Ben's and Ben'll are Ben
+
+
 def first_names(v):
     """What someone called this may be called in a note: "Dr. Ben Oduya" is ben, "Ortega, Marisol" is marisol, and "Priya & Tom Wells" are two."""
     out = set()
     for x in re.split(r"\s*[&+/]\s*|\s+and\s+", unicodedata.normalize("NFC", str(v)), flags=re.I):
         a, _, b = x.partition(",")
-        w = [y for y in re.findall(r"[^\W\d_]+", b if b.strip() and " " not in a.strip() else x) if fold(y) not in HONORIFIC]
+        w = [y for y in re.findall(SPOKEN, b if b.strip() and " " not in a.strip() else x) if fold(y) not in HONORIFIC]
         if w and len(w[0]) > 1:
-            out.add(fold(w[0]))
+            out.add(fold(w[0]).replace("\u2019", "'"))
     return out
 
 
@@ -3945,7 +3989,7 @@ def first_name_in(firsts, others, v):
     if not isinstance(v, str):
         return False
     full, v = {NICK.get(x, x) for x in firsts}, unicodedata.normalize("NFC", v)
-    has = lambda v: any(NICK.get(x, x) in full and (x not in WORDY or y[0].isupper()) for y in re.findall(r"[^\W\d_]+", v) for x in [fold(y)])
+    has = lambda v: any(NICK.get(x, x) in full and (x not in WORDY or y[0].isupper()) for y in re.findall(SPOKEN, v) for x in [fold(y).replace("\u2019", "'")])
     return has(v) and (not others or has(others.sub(" ", v)))
 
 
@@ -3956,8 +4000,9 @@ def purge_note(a, c):
     print("purge %s: %s" % (a.ref, re.sub(r"\s+", " ", told or "")[:200]))
     if not a.confirm:
         raise Blocked("nothing erased. This can't be undone; add --confirm once the owner agrees.")
+    made = {e["src"] for e in c.log if e.get("id") == a.ref and str(e.get("src")).startswith("rule:") and "#" in e["src"] and len(e["src"]) <= 200}
     scrub(c.root, {a.ref})
-    c.emit("purge", ids=[a.ref])
+    c.emit("purge", ids=[a.ref] + sorted(made))  # which rule made it, and for which day, so that tick doesn't make it again
     c.commit()
     print("erased from this folder. Views in its out folder, old backups, synced copies and git history may still hold it.")
 

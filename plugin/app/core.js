@@ -54,14 +54,24 @@
   class Stop extends Error {}
 
   // ---- schema helpers
+  // the former names of a field's options, each with the name it has now
+  function optWas(d) {
+    const names = d.options.map(name),
+      m = new Map()
+    for (const o of d.options) if (typeof o !== 'string') for (const w of list(o.was)) if (!names.includes(w)) m.set(w, o.name)
+    return m
+  }
+  const renamed = (was, v) => (!was ? v : Array.isArray(v) ? (v.some((x) => was.has(x)) ? uniq(v.map((x) => (was.has(x) ? was.get(x) : x))) : v) : was.has(v) ? was.get(v) : v)
   function prep(schema) {
-    const m = { schema, objects: schema.objects, objWas: {}, fldWas: {}, stage: {} }
+    const m = { schema, objects: schema.objects, objWas: {}, fldWas: {}, optWas: Object.create(null), stage: {} }
     for (const [n, o] of Object.entries(schema.objects)) {
       for (const w of list(o.was)) m.objWas[w] = n
       m.fldWas[n] = {}
       for (const [f, d] of Object.entries(o.fields)) {
         for (const w of list(d.was)) m.fldWas[n][w] = f
         if (d.type === 'stage') m.stage[n] = f
+        const w = d.type === 'stage' || d.type === 'choice' ? optWas(d) : new Map()
+        if (w.size) (m.optWas[n] = m.optWas[n] || Object.create(null))[f] = w
       }
     }
     return m
@@ -200,7 +210,13 @@
         r = s.recs[i] = { id: i, o: s.objWas[e.o] || e.o, f: {}, created: at, by: e.w, updated: e.t, deleted: false, ext: [] }
       } else if (e.once) return // made in two copies that were joined since
       const was = s.fldWas[r.o] || {},
+        opts = s.optWas[r.o],
         neu = {}
+      // an option that got another name since: whatever wrote the old one, and whenever, meant this one
+      if (opts) {
+        e = { ...e }
+        for (const m of ['set', 'add', 'rm']) if (e[m]) e[m] = Object.fromEntries(Object.entries(e[m]).map(([k, v]) => [k, renamed(opts[was[k] || k], v)]))
+      }
       r.updated = e.t
       if (e.began && e.began < r.created) r.created = e.began // it can only move back, so two copies agree whichever is read first
       for (const x of e.ext || []) if (!r.ext.includes(x)) r.ext.push(x)
@@ -594,7 +610,7 @@
       if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = 'https://' + v
     }
     if (t === 'choice' || t === 'stage') {
-      const n = d.options.map(name).find((n) => n.toLowerCase() === v.toLowerCase())
+      const n = d.options.map(name).find((n) => n.toLowerCase() === v.toLowerCase()) || ([...optWas(d)].find(([w]) => w.toLowerCase() === v.toLowerCase()) || [])[1]
       if (!n) throw new Stop("'" + v + "' is not one of: " + d.options.map(name).join(', '))
       v = n
     }
