@@ -13,6 +13,9 @@ class Checked(Base):
         m = {"Name": "name", "Web": "domain"}
         self.assertIn("LOOK AT LINE 2: its 'Size' holds whole rows", self.look("company", text)[0])
         self.assertIn("LOOK AT LINE 2", self.imp("company", text, m, "--dry-run"))
+        with open(os.path.join(self.tmp, "w.csv"), "wb") as f:  # with the line ends of Windows, on every system
+            f.write(text.replace("\n", "\r\n").encode())
+        self.assertIn("LOOK AT LINE 2", self.look("company", None, name="w.csv")[0])
         self.assertNotIn("LOOK AT", self.imp("company", 'Name,Size,Web\nAcme,"12 Main St,\nTroy",a.com\n', m, "--dry-run"))
 
     def test_one_damaged_byte(self):

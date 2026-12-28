@@ -451,7 +451,7 @@ def cut(v, sep):
     """One cell, cut at its separator. Airtable puts a quote mark around a name that has a comma of its own."""
     if sep != "," or '"' not in v:
         return v.split(sep)
-    return next(csv.reader([v.replace("\n", " ")], skipinitialspace=True), [])
+    return next(csv.reader([re.sub(r"[\r\n]+", " ", v)], skipinitialspace=True), [])
 
 
 def commas(d, vs, known):
