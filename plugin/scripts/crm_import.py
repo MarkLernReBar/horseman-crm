@@ -27,7 +27,7 @@ OWN_ID = ("record id", "record id contact", "record id company", "record id deal
 NAMES = {  # columns whose name says too little, or too much, for the guesses above
     "attio": {"email addresses": "email", "phone numbers": "phone", "domains": "domain", "deal name": "name", "associated company": "company", "associated people": "person", "last interaction when": "last interaction",
               "primary location city": "city", "primary location region state": "state", "primary location state": "state", "primary location country": "country", "primary location postcode": "postcode", "primary location street address": "address"},
-    "close": {"lead id": "company id", "lead name": "company", "status label": "status", "user name": "owner", "date won": "close date", "date lost": "lost time", "value formatted": "amount", "value currency": "currency",
+    "close": {"lead id": "company id", "lead name": "company", "status label": "status", "user name": "owner", "date won": "close date", "date lost": "lost time", "value formatted": "amount", "organization id": "", "value currency": "currency",
               "emails": "email", "phones": "phone", "primary email": "email", "primary phone": "phone"}}
 LEAD = {"id": "company id", "primary contact name": "name", "primary contact title": "title", "primary contact emails": "email", "primary contact phone": "phone", "date created": "date created"}  # a Close lead, looked at as its first contact
 
@@ -131,35 +131,38 @@ def _known(raw):
     return near.encode("utf-8") == raw or not near or near.count("\ufffd") < sum(1 for x in near if x > "\x7f" and x != "\ufffd")
 
 
-UP = "".join(c for c in map(chr, range(0xc0, 0x250)) if c.isupper())
-ODD = re.compile("[\x80-\x9f\ufffd]"  # no letter at all
-                 "|(?<=[^\\W\\d_])[\u2021\u02c6\u2030\u0192\u2020\u2122\xa7\xa3\xb2\xb3\xb9\xba\xaa\xbc-\xbf\xa4\xa6\xac\xb6\xab\xbb\xa2\xa5\xa9\xb0\xb1\xa8\xb4\xb8\xa1\xaf\u02d8-\u02dd\u02c7\u2264\u2265\u2202\u2211\u220f\u03c0\u222b\u03a9\u221a\u2248\u2206\u25ca\u2044\u2039\u203a\ufb01\ufb02](?=[^\\W\\d_])"  # a sign inside a word
-                 "|(?<=[a-z])(?<!\\bMc)(?<!\\bMac)(?<!\\bD[ei])(?<!\\bL[ae])[" + UP + "](?![A-Z" + UP + "])"  # a capital inside a word: "Ren\u017de"
-                 "|(?<=[A-Z])[\u017d\u0160\u0152\u0178](?=[a-z])|(?<=O)\xd5(?=[A-Z][a-z])"  # "M\u0178ller", "O\xd5Brien"
-                 "|\xa3(?=[a-z]{3})|(?<=[aeiouy])\xb3|(?<=[aou\xe1\xe9\xed\xf3\xfa\xfd])\xf8|\xf8(?=[\xe1\xe9\xed\xfd\xec])|(?<=i)\xe6\\b|(?<=a)\xe8\\b|\xe8(?=[ei])|\xf1(?=[b-df-hj-np-tv-xz]|\\b)")  # Czech, Polish and Croatian read as French
+ODD = re.compile("(?<=[A-Za-z])[\x81\x8d\x8f\x90\x9d](?=[a-z]|\\b)|(?<![^\\s,;\"])\x81(?=[a-z])"  # cp1252 has nothing there
+                 "|(?<=[a-z])[\u017d\u0160\u0178\u0152\xd5](?=[a-z]|\\b)|(?<=[A-Z])[\u017d\u0160\u0178](?=[a-z])|\\b\u0192(?=[a-z])"  # "Ren\u017de", "M\u0178ller", "it\xd5s", "\u0192lodie"
+                 "|(?<=[A-Za-z])[\u2021\u2030\u02c6\xbf\xa7](?=[a-z])|(?<=\xf3)\xbf(?=[a-z])"  # "M\u2021laga", "S\xbfrensen", "R\xf3\xbfa"
+                 "|(?<=[A-Za-z\xf3])[\xb3\xb9](?=[a-z\xea\xf3])|(?<=[a-z][aeiouy])\xb3|\xf8(?=[\xe1\xed\xfd])|\xe8(?=[ei])|\xf1(?=sk)|(?<=[oe]vi)\xe6\\b")  # Polish, Czech and Croatian read as French: "Paw\xb3owski", "Gda\xf1sk"
+WEST = {"mac_roman": re.compile("(?<=[a-z])[\xe0-\xf6\xf8-\xfc]"), "cp1250": re.compile("\xf1(?=[aeiou])|\xe3o\\b|\xf5es\\b|[\xaa\xba]|\xe8(?=[a-z]e)|\xea(?=me|te|t\\b)|\xe5|\xef(?=[a-z])")}  # what no file in that encoding would come out as
 
 
 def letters(path, enc):
-    """What to say about a file that doesn't tell how its letters are written, and whether they look wrong: (words, stop)"""
+    r"""What to say about a file that doesn't tell how its letters are written, and whether it can hardly be Western Windows: (words, stop).
+    One odd cell never stops a file: "N\u00b0B", "M\u00aaCarmen" and "Fa\u00f1ch" are how people write."""
     with open(path, "rb") as f:
         raw = f.read()
     if enc or raw[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0") or _known(raw):
         return None, False
-    ways = {x: raw.decode(x, "replace") for x in ("cp1252", "mac_roman", "cp1250")}  # one byte is one letter in each, so places agree
-    text = _text(raw)
-    odd = [x.start() for x in ODD.finditer(text)]
-    left = {x: len(ODD.findall(ways[x])) for x in ("mac_roman", "cp1250")}
-    other = sorted(left, key=left.get)
-    stop = bool(odd) and left[other[0]] * 5 <= len(odd)
-    spots = [(x.start(), x.end()) for x in re.finditer(r"\w[^\s,;|\"]*", text) if not x[0].isascii()] if not odd else [
-        (max(text.rfind(c, 0, i) for c in ' ,;\t|"\r\n') + 1, i + len(re.match(r'[^\s,;|"]*', text[i:i + 40])[0])) for i in odd]
-    plain = lambda s: not re.sub(r"[\x00-\x7f\xc0-\xd4\xd6\xd8-\xf4\xf6-\xff]", "", s)
-    spots = sorted({ways["cp1252"][i:j]: (i, j) for i, j in reversed(spots)}.values(), key=lambda x: (plain(text[x[0]:x[1]]), x))[:4]  # the unusual ones first: they show most
-    if not spots:
+    ways = {x: raw.decode(x, "replace") for x in ("mac_roman", "cp1250")}  # one byte is one letter in each, so places agree
+    text = raw.decode("latin-1").translate({n: bytes([n]).decode("cp1252", "replace").replace("\ufffd", chr(n)) for n in range(128, 160)})
+    words = {}
+    for x in re.finditer(r"[^\s,;|\"]*[^\x00-\x7f\xa0][^\s,;|\"]*", text):
+        words.setdefault(x[0], x.span())
+    odd = {w: [i + x.start() for x in ODD.finditer(w)] for w, (i, _) in words.items()}
+    odd = {w: at for w, at in odd.items() if at}
+    fits = lambda x: sum(ways[x][n] != text[n] and (ways[x][n].islower() or ways[x][n] in "\u2019\u00c5\u00c9") and ways[x][n] != "\u03c0" for at in odd.values() for n in at)
+    other = sorted(ways, key=fits, reverse=True)
+    west = [w for w in words if w not in odd and WEST[other[0]].search(w)]
+    stop = len(odd) > 1 and len(odd) * 8 >= len(words) and len(odd) > len(west) and fits(other[0]) * 5 >= 4 * sum(map(len, odd.values()))
+    if not words:
         return None, False
-    show = lambda x: ", ".join("'%s'" % (text if x == "cp1252" else ways[x])[i:j][:40] for i, j in spots)
+    plain = lambda s: not re.sub(r"[\x00-\x7f\xc0-\xd4\xd6\xd8-\xf4\xf6-\xff]", "", s)
+    spots = [words[w] for w in sorted(words, key=lambda w: (w not in odd, plain(w)))[:4]]  # the unusual ones first: they show most
+    show = lambda t: ", ".join("'%s'" % t[i:j][:40] for i, j in spots)
     return "This file isn't UTF-8 and doesn't say what it is. Read as Western Windows (cp1252) it says %s%s. --encoding %s reads %s, and --encoding %s reads %s (mac_roman is an older Mac, cp1250 is Central European). " % (
-        show("cp1252"), ", which looks wrong" if stop else "", other[0], show(other[0]), other[1], show(other[1])) + (
+        show(text), ", which looks wrong" if stop else "", other[0], show(ways[other[0]]), other[1], show(ways[other[1]])) + (
         "Ask which is right and add it, or save the file as UTF-8; --encoding cp1252 keeps it as it is" if stop else "If the first is right, there is nothing to do; if not, add the one that is"), stop
 
 
@@ -330,6 +333,10 @@ def draft(m, c, o, heads, rows):
         return {**({"IsDeleted": {"field": "@skip", "values": {"1": "yes", "true": "yes"}}} if "IsDeleted" in heads else {}), "OpportunityId": "@id:salesforce", **({"ContactId": {"field": f, "system": system}} if f else {})}
     if moved or system:
         old_ids(c, o, fs, t, system, lab, out, used, rows)
+    if system == "close" and "amount" in by and any(r[by["value"]] for _, r in rows if "value" in by):  # a bare number, where the other says "$50 monthly"
+        shown = by.pop("amount")
+    else:
+        shown = None
     part, pipe = pipeline(c, o, by, rows)
     if part:
         out[pipe] = {"field": "@skip", "values": part}
@@ -420,7 +427,11 @@ def draft(m, c, o, heads, rows):
     if system == "close" and t:
         for h, x in out.items():  # their API counts in cents, and nothing they publish says what this file does
             if lab[h] == "value" and isinstance(x, str) and fs.get(x, {}).get("type") == "money" and all(re.fullmatch(r"-?\d*", r[h]) for r in live):
-                out[h] = {"field": x, "cents": "?"}
+                num = lambda v: float(re.sub(r"[^\d.]", "", v) or 0) if v.count(".") < 2 else 0
+                pairs = [(int(r[h]), num(r[shown])) for r in live if r[h].strip("-0") and r[shown]] if shown else []
+                out[h] = {"field": x, "cents": True if any(abs(abs(a) / 100 - b) < .005 for a, b in pairs) else False if any(abs(a) == b for a, b in pairs) else "?"}
+            elif lab[h] == "amount" and isinstance(x, str) and any(re.search(r"\d [a-z]", r[h]) for r in live):  # "$50.50 monthly"
+                out[h] = {"field": x, "values": {v: re.sub(r"(?<=\d) [a-z][a-z -]*$", "", v) for v in sorted({r[h] for r in live}) if re.search(r"\d [a-z]", v)}}
     for h in heads:
         k = lab[h]
         mine = "@id:" + (system or "old")
@@ -448,9 +459,31 @@ def commas(d, vs, known):
     if not vs or any(";" in v for v in vs):
         return False
     if d["type"] in ("choice", "link"):
-        return bool(d.get("many")) and not any(known(v) for v in vs) and (d["type"] == "choice" or any(known(x) for x in parts))
+        return bool(d.get("many")) and not any(known(v) for v in vs if len(cut(v, ",")) > 1) and (d["type"] == "choice" or any(known(x) for x in parts))
     good = {"email": r"[^@\s]+@[^@\s]+", "phone": r"(\D*\d){7,}\D*", "domain": r"\S+\.\S+", "id": r"[\w-]{6,}"}.get(d["type"])
     return bool(good) and all(re.fullmatch(good, x) for x in parts)
+
+
+def whole(c, vs, to):
+    """Names cut at every comma, with those put together again that are one name here: "Birch, Sons & Co"."""
+    out = []
+    while vs:
+        n = next((k for k in range(min(len(vs), 6), 1, -1) if len(c.lookup(", ".join(vs[:k]), to)) == 1), 1)
+        out.append(", ".join(vs[:n]))
+        vs = vs[n:]
+    return out
+
+
+ONE = re.compile(r".*:([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|rec[A-Za-z0-9]{14}|(lead|oppo|cont)_\w{20,})")
+
+
+def tagged(ref, here):
+    """The same id as an earlier import wrote it: 0.12 took Attio and Airtable for HubSpot, and Close for "old". Only ids that no two systems could share, so never HubSpot's numbers."""
+    if ONE.fullmatch(ref) and not here(ref):
+        for s in ("hubspot", "old", "attio", "airtable", "close"):
+            if here(s + ref[ref.index(":"):]):
+                return s + ref[ref.index(":"):]
+    return ref
 
 
 def pipeline(c, o, by, rows):
@@ -494,6 +527,7 @@ def old_ids(c, o, fs, t, system, lab, out, used, rows):
         if not t:
             if set(k.split()) & {"deal", "opportunity"}:  # one kind of record there can be several here: new business, renewals
                 ids = {"%s:%s" % (system, x.strip()) for _, r in rows for x in r[h].split(";")}
+                ids = {tagged(i, lambda y: any(c.exts.get((x, y)) for x in c.objects)) for i in ids}
                 hold = [x for x in c.objects if c.stage_of[x] and any((x, i) in c.exts for i in ids)]
                 if len(hold) > 1 or hold and not ob:
                     out[h] = [{"field": "on", "system": system, "object": x} for x in hold]
@@ -764,6 +798,10 @@ def cmd_import(a, c, m):
             vs = [x[9:] if x[:9] == "horseman:" and x[9:] in c.recs else x for x in values(t, r[h])] if r[h] else []
             if not vs:
                 continue
+            if t.get("d", {}).get("type") == "link" and t.get("split") == "," and not t.get("system") and len(vs) > 1:
+                vs = whole(c, vs, t["d"]["to"])
+            if t.get("system"):
+                vs = [tagged(x, lambda y: any(c.exts.get((z, y)) for z in c.objects)) for x in vs]
             many = f in ("on", "@last", "@note") or f.startswith("@id:") or t.get("d", {}).get("many") or "join" in t
             had = at if f == "@at" else vals.get(f)
             over = [] if many else [x for x in (vs if had else vs[1:]) if alike(t, x) != alike(t, had or vs[0])]
@@ -776,7 +814,9 @@ def cmd_import(a, c, m):
             elif f == "@last":
                 last.append(vs[0])
             elif f.startswith("@id:"):
-                ext += [f[4:] + ":" + x for x in vs]
+                for x in vs:
+                    x = f[4:] + ":" + x
+                    ext += dict.fromkeys([tagged(x, lambda y: y in seen if o in HISTORY else c.exts.get((o, y))), x])  # found by the old one, and the new one kept with it
             elif f == "on" and o in HISTORY:
                 vals.setdefault("on", []).extend((x, t.get("object"), h) for x in vs)
             elif t.get("d", {}).get("many"):

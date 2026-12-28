@@ -14,7 +14,7 @@ SPECIAL = {"@id": "its id there", "@at": "when it began", "@skip": "leave the ro
            "@like": "only to find a record it may be, such as a billing address"}
 KEYS = {"field", "values", "join", "split", "system", "cents", "sum"}
 AUTO = {"hs_merged_object_ids": "@merged", "hs_calculated_merged_vids": "@merged", "MasterRecordId": "@into", "archived": "@gone", "IsDeleted": "@gone", "deleted": "@gone",
-        "deal_currency_code": "@currency", "CurrencyIsoCode": "@currency", "currency": "@currency", "currency_code": "@currency"}
+        "deal_currency_code": "@currency", "CurrencyIsoCode": "@currency", "currency": "@currency", "currency_code": "@currency", "value_currency": "@currency"}
 IDS = ("id", "Id", "ID", "hs_object_id", "Record ID", "Record Id", "record_id")
 FRIEND = {"dealname": "Deal Name", "dealstage": "Deal Stage", "closedate": "Close Date", "jobtitle": "Job Title", "firstname": "First Name", "lastname": "Last Name", "hubspot_owner_id": "Owner",
           "mobilephone": "Mobile Phone Number", "numberofemployees": "Number of Employees", "FirstName": "First Name", "LastName": "Last Name", "StageName": "Stage", "CloseDate": "Close Date", "OwnerId": "Owner"}
