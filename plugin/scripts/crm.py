@@ -105,6 +105,11 @@ def new_id(prefix):
     return prefix + "_" + "".join(secrets.choice(ALPHA) for _ in range(9))
 
 
+def same_id(prefix, key):
+    """An id worked out from what called for the thing, so two copies that both make it make one and the same. As sameId() in app/core.js."""
+    return prefix + "_" + "".join(ALPHA[x % len(ALPHA)] for x in hashlib.sha256(key.encode("utf-8", "replace")).digest()[:9])
+
+
 def as_list(v):
     return [] if v is None else (list(v) if isinstance(v, (list, tuple)) else [v])
 
@@ -797,6 +802,10 @@ class Crm:
         return {ev["src"] for ev in self.log if ev.get("src")}  # undone ones too: a rule that was undone should not fire again
 
     @functools.cached_property
+    def used(self):
+        return {ev.get("id") for ev in self.log}  # undone ones too
+
+    @functools.cached_property
     def titles(self):
         return self._indexed(self._title_keys)
 
@@ -886,6 +895,8 @@ class Crm:
                     return
                 r = self.recs[i] = {"id": i, "o": self.obj_was.get(o, o), "f": {}, "created": at, "by": ev["w"],
                                     "updated": ev["t"], "deleted": False, "src": ev.get("src"), "ext": []}
+            elif ev.get("once"):  # made in two copies that were joined since
+                return
             was = self.fld_was.get(r["o"], {})
             r["updated"] = ev["t"]
             if ev.get("began") and ev["began"] < r["created"]:  # it can only move back, so two copies agree whichever is read first
@@ -1532,15 +1543,27 @@ class Crm:
         r = self.recs[i]
         return next((r["f"][f] for f, d in self.objects[r["o"]]["fields"].items() if d["type"] == "person" and not d.get("many") and r["f"].get(f)), None)
 
-    def _entered(self, i, st, src, at=None):
+    def _made(self, prefix, op):
+        """The id of what is about to be made. What a rule or a stage makes is named after what set it off, so two people who move
+        a deal at the same moment get one task. "_anew": if this copy knows that one already, this is another time."""
+        once, n = op.get("_once"), 0
+        if not once:
+            return new_id(prefix)
+        i = same_id(prefix, once)
+        while op.get("_anew") and any(i in x for x in (self.recs, self.tasks, self.purged, self.used)):
+            n += 1
+            i = same_id(prefix, "%s#%d" % (once, n))
+        return i
+
+    def _entered(self, i, st, src, at, op):
         oe = (st or {}).get("on_enter")
         if oe:
             owner = self.task_owner(i, oe.get("owner")) or self.who
             title = self.fill(i, oe["task"])
             start = min(self.local_day(at), self.today()) if at else self.today()  # entered late: count from when it happened
             due = max(self.today(), start + timedelta(int(oe.get("in_days", 0)))).isoformat()
-            t = new_id("task")
-            self.emit("task", id=t, set={"title": title, "due": due, "owner": owner}, on=[i], src=src)
+            t = self._made("task", {**op, "_once": op["_once"] + "#enters"} if op.get("_once") else {"_once": "stage:%s#%s#%s" % (st["name"], i, self.today()), "_anew": True})
+            self.emit("task", id=t, once=1, set={"title": title, "due": due, "owner": owner}, on=[i], src=src)
             self.notes.append("task '%s' due %s (%s)" % (title, due, t))
         if (st or {}).get("kind") in ("won", "lost"):
             left = [t for t in self.tasks.values() if i in t["on"] and not t["done"] and not t["deleted"]]
@@ -1635,7 +1658,7 @@ class Crm:
             raise CrmError('"source" must be text, like "gmail:18c"')
         if not isinstance(do, str) or do not in self.KEYS:
             raise CrmError("unknown operation '%s'.%s It can be: %s" % (do, close(do, self.KEYS), ", ".join(self.KEYS)))
-        extra = set(op) - self.KEYS[do] - {"do", "source", "force", "as", "at", "_past", "_rule", "_began", "_once", "_by"}
+        extra = set(op) - self.KEYS[do] - {"do", "source", "force", "as", "at", "_past", "_rule", "_began", "_once", "_anew", "_by"}
         if extra:
             raise CrmError("unknown key '%s'.%s It takes: %s" % (
                 sorted(extra)[0], close(sorted(extra)[0], self.KEYS[do]), ", ".join(sorted(self.KEYS[do] | {"source", "force", "at"}))))
@@ -1753,12 +1776,15 @@ class Crm:
                         "\n  ".join(self.describe(i) for i in dup[:5]), o))
             st = None if past else self._gate(o, {}, flat, force)
             owned(o, [k for k in flat if flat[k] is not None and k in (op.get("set") or {})])
-            r, i, day = finish(), new_id(o), self.closed_on(o, flat) if past else None  # imported history: record the stage, don't act on it
-            self.emit("put", id=i, o=o, set={k: v for k, v in r["set"].items() if v is not None and not (day and k == sf)},
+            i = self._made(o, op)
+            if i in self.recs or i in self.purged:  # another copy ran this rule for this very date
+                return self._final(i), "exists"
+            r, day = finish(), self.closed_on(o, flat) if past else None  # imported history: record the stage, don't act on it
+            self.emit("put", id=i, o=o, once=1 if op.get("_once") else None, set={k: v for k, v in r["set"].items() if v is not None and not (day and k == sf)},
                       add=r["add"] or None, src=src, at=at, ext=ext or None)
             if day:
                 self.emit("put", id=i, set={sf: flat[sf]}, src=src, at=day)
-            self._entered(i, st, src, at)
+            self._entered(i, st, src, at, op)
             if not past:
                 self._fire(op, i, "created")
                 for f in list(self.recs[i]["f"]):
@@ -1803,7 +1829,7 @@ class Crm:
                 return i, "unchanged"
             owned(o, {k for m in r.values() for k in m})
             self.emit("put", id=i, set=r["set"] or None, add=r["add"] or None, rm=r["rm"] or None, src=src, at=at, ext=ext or None, began=began)
-            self._entered(i, st, src, at)
+            self._entered(i, st, src, at, op)
             if not op.get("_past"):
                 for f in {k for m in r.values() for k in m}:
                     self._fire(op, i, "changed", f)
@@ -1853,14 +1879,12 @@ class Crm:
         if do == "task":
             if not str(op.get("title") or "").strip():
                 raise CrmError("a task needs a title")
-            i, title, on = new_id("task"), str(op["title"]).strip(), [ref(x) for x in as_list(op.get("on"))]
+            i, title, on = self._made("task", op), str(op["title"]).strip(), [ref(x) for x in as_list(op.get("on"))]
             if src and ONE.match(src) and not force and not op.get("_rule"):
                 same = [t for t in self.tasks.values() if t["src"] == src and t["title"].lower() == title.lower() and (not on or not t["on"] or set(on) & set(t["on"]))]
                 if same:
                     return same[0]["id"], "already added" + (", then deleted:" if same[0]["deleted"] else "")
             ev = {"every": every(op["every"])} if op.get("every") else {}
-            if op.get("_once"):  # two copies that both ran this rule make one and the same task
-                i = "task_" + "".join(ALPHA[x % len(ALPHA)] for x in hashlib.sha256(op["_once"].encode("utf-8")).digest()[:9])
             self.emit("task", id=i, once=1 if op.get("_once") else None, set={**ev, "title": title, "due": when(op["due"]) if op.get("due") else later(self.today(), ev["every"]).isoformat() if ev else None,
                                          "owner": owner(op["owner"]) if op.get("owner") else self.who},
                       on=on, src=src, at=at if op.get("_past") else None)
@@ -2007,9 +2031,12 @@ class Crm:
         for ru in self.rules:
             w = ru["when"]
             if w["object"] == r["o"] and trig in w and (trig == "created" or w[trig] == detail) and self._holds(r, ru.get("if")):
-                self._act(ru, i, "rule:" + ru["name"])
+                src, key = "rule:" + ru["name"], op.get("_once")
+                if not key and trig != "logged":  # two calls are two occasions; the same change on the same day, unseen by each other, is one
+                    key = json.dumps(r["f"].get(detail), ensure_ascii=False, separators=(",", ":")) + "#%s" % self.today()
+                self._act(ru, i, src, key and "%s#%s#%s" % (src, i, key), not op.get("_once"))
 
-    def _act(self, ru, i, src):
+    def _act(self, ru, i, src, key, anew=False):
         fill = lambda v: self.fill(i, v)
         for n, a in enumerate(ru["then"]):
             if "task" in a:
@@ -2018,7 +2045,7 @@ class Crm:
                 op = {"do": "set", "ref": i, "set": {k: fill(v) for k, v in a["set"].items()}}
             else:
                 op = {"do": "add", "object": a["add"]["object"], "set": {k: fill(v) for k, v in (a["add"].get("set") or {}).items()}, "on_match": "skip"}
-            op.update(source=src, _rule=True, _once="%s#%d" % (src, n) if "#" in src and "task" in a else None)
+            op.update(source=src, _rule=True, _once=key and "%s#%d" % (key, n), _anew=anew)
             try:
                 x, what = self._run_one({k: v for k, v in op.items() if v is not None}, self._ref, self._sub)
                 if what not in ("unchanged", "exists"):
@@ -2032,17 +2059,17 @@ class Crm:
         todo = [t for t, x in self.txs.items() if x["events"][0].get("src") == "page" and t not in self.ran and t not in self.undone]
         for t in todo:
             for e in list(self.txs[t]["events"]):
-                i = self._final(e.get("id"))
+                i, op = self._final(e.get("id")), {"_once": "%s#%d" % (t, e["n"])}
                 if e["op"] == "put" and i in self.recs and not self.recs[i]["deleted"]:
                     if e.get("o"):
-                        self._fire({}, i, "created")
+                        self._fire(op, i, "created")
                     for f in {self.fld_was.get(self.recs[i]["o"], {}).get(k, k) for m in ("set", "add", "rm") for k in e.get(m) or {}}:
-                        self._fire({}, i, "changed", f)
+                        self._fire(op, i, "changed", f)
                         if f == self.stage_of.get(self.recs[i]["o"]):
-                            self._fire({}, i, "enters", (e.get("set") or {}).get(f))
+                            self._fire(op, i, "enters", (e.get("set") or {}).get(f))
                 elif e["op"] == "act":
                     for x in self.acts.get(e["id"], {"on": []})["on"]:
-                        self._fire({}, x, "logged", e["kind"])
+                        self._fire(op, x, "logged", e["kind"])
         if todo:
             self.emit("ran", txs=todo)
         return len(todo)
@@ -2073,7 +2100,7 @@ class Crm:
                 src = "rule:%s#%s#%s" % (ru["name"], i, key)
                 if src not in self.srcs:
                     self.srcs.add(src)
-                    self._act(ru, i, src)
+                    self._act(ru, i, src, src)
                     n += 1
         return n
 

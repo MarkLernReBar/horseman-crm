@@ -1942,9 +1942,11 @@ dd {
       function item(u, r) {
         var l = el('li');
         l.appendChild(el('time', null, fmt(r[ix.at]) || 'no date'));
-        var d = el('div');
+        var d = el('div'),
+          x = ix.text != null && r[ix.text],
+          m = / changed$/.test(r[ix.title]) && /^(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d|nothing)$/.exec(x); // a date that moved, also in views saved earlier
         d.appendChild(el('b', null, cap(r[ix.title])));
-        if (ix.text != null && r[ix.text]) d.appendChild(el('p', null, r[ix.text]));
+        if (x) d.appendChild(el('p', null, m ? fmt(m[1]) + ' to ' + fmt(m[2]) : x));
         l.appendChild(d);
         u.appendChild(l);
       }
