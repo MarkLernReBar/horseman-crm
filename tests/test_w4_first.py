@@ -132,6 +132,56 @@ class RenamedStage(t.Base):
         self.edit_schema(again)
         self.agree({"D1": "won", "D2": "quoted", "D3": "quoted"})
 
+    def test_a_copy_that_does_not_know_was_on_options(self):
+        """0.12.2 and pages published then read the log as it is written."""
+        since = {r["name"]: r["stage_since"] for r in self.rows("SELECT name, stage_since FROM deal")}
+        self.edit_schema(self.rename("proposal", "quoted"))
+        c, seen = t.crm.Crm(self.d), {}
+        for e in c.log:
+            if e["op"] == "put" and "stage" in (e.get("set") or {}):
+                seen[c.title(e["id"])] = (e["set"]["stage"], c.local_day(e.get("at") or e["t"]))
+        self.assertEqual({k: v[0] for k, v in seen.items()}, {"D1": "won", "D2": "quoted", "D3": "quoted"})
+        self.assertEqual({k: str(v[1]) for k, v in seen.items()}, {k: v[:10] for k, v in since.items()})
+        i = c.log[-1]["tx"]
+        self.ok("undo", i)
+        self.agree({"D1": "won", "D2": "quoted", "D3": "quoted"})
+
+    def test_two_stages_joined_come_apart_again(self):
+        self.batch({"do": "add", "object": "deal", "set": {"name": "D5", "company": "Acme", "stage": "evaluating", "problem": "slow"}})
+
+        def join(s):
+            f = s["objects"]["deal"]["fields"]["stage"]
+            f["options"] = [x for x in f["options"] if x["name"] != "proposal"]
+            next(x for x in f["options"] if x["name"] == "evaluating")["was"] = ["proposal"]
+        self.edit_schema(join)
+        self.agree({"D1": "won", "D2": "evaluating", "D3": "evaluating", "D5": "evaluating"})
+        self.ok("set", "D3", "stage=qualifying")
+        self.ok("set", "D3", "stage=evaluating", "problem=slow")
+        self.ok("schema", "revert")
+        self.agree({"D1": "won", "D2": "proposal", "D3": "evaluating", "D5": "evaluating"})
+
+    def test_two_choices_of_a_list_come_apart_again(self):
+        def field(s):
+            s["objects"]["deal"]["fields"]["kinds"] = {"type": "choice", "many": True, "options": ["web", "social", "print"]}
+        self.edit_schema(field)
+        self.ok("set", "D2", "kinds=web", "kinds=social")
+        self.ok("set", "D3", "kinds=social", "kinds=print")
+
+        def one(s):
+            s["objects"]["deal"]["fields"]["kinds"]["options"] = [{"name": "digital", "was": ["web", "social"]}, "print"]
+        self.edit_schema(one)
+        self.ok("schema", "revert")
+        self.assertEqual([json.loads(r["kinds"]) for r in self.rows("SELECT kinds FROM deal WHERE name<>'D1' ORDER BY name")], [["web", "social"], ["social", "print"]])
+
+    def test_it_says_which_copies_to_bring_up_to_date(self):
+        p = os.path.join(self.d, "crm.py")
+        self.assertNotIn("every copy", self.edit_schema(self.rename("proposal", "quoted")))
+        t.save(p, t.read(p).replace('VERSION = "%s"' % t.crm.VERSION, 'VERSION = "0.12.2"'))
+        t.save(os.path.join(self.d, ".cloud.json"), {"slug": "abc"})
+        out = self.edit_schema(self.rename("quoted", "priced"))
+        self.assertIn("run upgrade, the script in this folder is 0.12.2, and publish the live page", out)
+        self.assertNotIn("every copy", self.edit_schema(lambda s: s["objects"]["deal"].update(means="x")))
+
     def test_a_swap_and_a_double_claim_are_refused(self):
         def swap(s):
             for x in s["objects"]["deal"]["fields"]["stage"]["options"]:
