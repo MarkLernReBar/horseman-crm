@@ -41,7 +41,7 @@ that writes.
 | See one record with its links, tasks and activity | `get <ref>` |
 | Search records and notes | `find <words>` |
 | List and filter | `list <object> --where "SQL condition" --sort "col DESC" --cols a,b` |
-| Answer anything else | `sql "SELECT ..."` |
+| Answer anything else | `sql "SELECT ..."` (`:today` is their date; the database's own `now` is UTC) |
 | Stages, value, win rate; what closes when, against the target | `pipeline`, `pipeline --by month`, `--owner ana` |
 | Who can be written to | `list <object> --sendable`, `export <object> <file> --sendable` |
 | One record's past | `history <ref>` |
@@ -124,7 +124,8 @@ card or bank numbers, or ID numbers.
 
 `recent` lists changes with ids; `undo` reverses the last one, `undo <tx>` any other, and undoing the
 undo brings it back. `delete` hides a record and `restore` returns it. `purge` erases a person for
-good, for deletion requests. It can't be undone, so run it without `--confirm` first and show the user what it says.
+good, for deletion requests. It can't be undone, so run it without `--confirm` first and show the user what it says. Notes that may mean them by first name alone
+are listed, not erased: ask about each, and `purge <id>` the ones that are theirs.
 
 If a request doesn't fit the schema ("track which trucks they run"), don't squeeze it into a notes
 field. Offer to add the field, and use horseman-crm:build. "Whenever X, do Y" is horseman-crm:extend.

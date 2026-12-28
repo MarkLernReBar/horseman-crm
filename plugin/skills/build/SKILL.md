@@ -69,6 +69,7 @@ Rules that keep it good:
 - **`on_enter`** creates a follow-up on its own. Use it where they always forget.
 - **`choice`** for anything they will count or filter. Free text for their words.
 - Set `currency`, `timezone`, `phone_prefix` ("+1") and `date_order` ("mdy" or "dmy").
+- Take `unique` off phone where a household shares one (patients, pupils, tenants), or an import folds the family into one record. Leave it on email: mail is matched by it.
 - Keep `do_not_contact` on people: lists for sending, call prep and the brief respect it by that name.
 - With a team, list `people` with short ids, and give the moving object an `owner` of type `person`.
 - Don't add fields for health, beliefs, ID or card numbers. In hiring, keep to job-related facts.
@@ -117,9 +118,9 @@ they use (horseman-crm:connect) and autopilot (horseman-crm:autopilot).
 ## Changing it later
 
 1. Copy `crm.json` to a temporary file and edit the copy.
-2. **Renaming?** Add `"was": ["old_name"]` to the renamed field or object. Without it, a rename looks
-   like deleting one and adding another. Renaming an *option* or stage is not automatic: add the new one,
-   move the records in a `batch`, then remove the old one.
+2. **Renaming?** Add `"was": ["old_name"]` to the renamed object, field, stage or option. Without it, a rename looks
+   like deleting one and adding another. Never move the records to a renamed stage by hand: that restarts their clocks and makes their follow-ups again.
+   Then put the new name in any rule, formula or saved view that quotes the old one: `schema apply` names them.
 3. `crm.py schema diff <file>` shows what changes and which existing data it affects.
 4. `crm.py schema apply <file> --note "why"`. (`--additive` refuses anything but additions; `schema revert` puts the last design back.) If it stops, show the user the lines marked `!`
    and add `--confirm` only once they agree. The log keeps every value and the old schema.
