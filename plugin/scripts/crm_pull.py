@@ -447,10 +447,12 @@ class Pull:
 
     def seen(self):
         """{record: {field: last value seen from this system}} from the log, and "@id": which of its ids there it follows."""
-        c, out, was = self.c, {}, self.c.fld_was[self.o]
+        c, out, was, opts = self.c, {}, self.c.fld_was[self.o], self.c.opts_was[self.o]
         for e in c.log:
             if e["op"] != "put" or not str(e.get("src") or "").startswith(self.pre) or e["tx"] in c.undone or e["id"] in c.purged:
                 continue
+            if opts:
+                e = dict(e, **{x: {k: self.m.renamed(opts.get(was.get(k, k), {}), v) for k, v in e[x].items()} for x in ("set", "add", "rm", "seen") if isinstance(e.get(x), dict)})
             for b in (out.setdefault(c._final(e["id"]), {}), self.each.setdefault(e["src"], {})):
                 for k, v in (e.get("set") or {}).items():
                     b[was.get(k, k)] = v
