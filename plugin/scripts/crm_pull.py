@@ -174,7 +174,7 @@ def draft(m, c, o, system, cols, rows, linked):
         f = to["field"] if isinstance(to, dict) else to
         if not to or isinstance(to, list) or str(f).startswith("@") and f != "@at" or f in fs and fs[f].get("from", system) != system:
             continue
-        out[h] = to
+        out[h] = {"field": f, "cents": True} if system == "close" and h == "value" and fs.get(f, {}).get("type") == "money" else to  # Close's API counts in cents
         if f in fs and fs[f]["type"] == "link":
             out[h] = {"field": f, "system": system}
     for h in linked:

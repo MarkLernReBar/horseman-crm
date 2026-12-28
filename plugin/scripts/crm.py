@@ -3967,7 +3967,7 @@ def main(argv=None):
     cmd("delete", "hide a record, activity or task; restore brings it back", A("ref"))
     cmd("restore", "bring back something deleted", A("ref"))
     cmd("purge", "erase a record and its history for good", A("ref"), A("--confirm", action="store_true"))
-    cmd("import", "import a spreadsheet: CSV, .xlsx or a JSON list; without --map, just look at it", A("object", help="an object, or activities, or tasks"), A("file"), A("--map"), A("--sheet", help="which sheet of an Excel file"),
+    cmd("import", "import a spreadsheet: CSV, .xlsx or a JSON list; without --map, just look at it", A("object", help="an object, or activities, or tasks"), A("file"), A("--map"), A("--sheet", help="which sheet of an Excel file"), A("--encoding", help="how its letters are written, if the look says names look wrong: mac_roman, cp1250"),
         A("--keep-going", action="store_true", help="bring in records with values that can't be read; those go into a note"), A("--on-match", choices=["error", "skip", "fill", "update"], default="fill"),
         A("--create-links", action="store_true"), F, DRY)
     cmd("pull", "bring in what another system says, from its saved pages: pull hubspot contact p1.json p2.json --map m.json; without --map, just look at them", A("system"), A("object"), A("pages", nargs="+"), A("--map"),
