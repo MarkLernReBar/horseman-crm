@@ -202,6 +202,7 @@
   }
   function apply(s, e) {
     const at = e.at || e.t
+    if (e.renamed === true) return // a rename, written out for copies that don't know "was" on an option. Here the names below say it
     if (e.op === 'put') {
       const i = final(s, e.id)
       let r = s.recs[i]

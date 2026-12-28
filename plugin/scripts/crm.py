@@ -914,6 +914,8 @@ class Crm:
 
     def _apply(self, ev):
         op, at = ev["op"], ev.get("at") or ev["t"]
+        if ev.get("renamed") is True:  # a rename, written out for copies that don't know "was" on an option. Here the names below say it
+            return
         if op == "put":
             i = self._final(ev["id"])  # an edit made elsewhere to a merged record follows the merge
             r = self.recs.get(i)
@@ -2600,7 +2602,7 @@ def refit(c, nc, d, v, was):
     return y
 
 
-def schema_diff(c, new):
+def schema_diff(c, new, back=False):
     """What changes, and what it does to the data that is already there. Also the values to write again so they fit."""
     msgs, risky, again = [], [], []
     nc = Crm(c.root, still(c, new), new, c.without)
@@ -2641,9 +2643,14 @@ def schema_diff(c, new):
                 try:
                     y = refit(c, nc, fn[g], v, d)
                     now.append(y)
-                    if y != nc.recs[r["id"]]["f"].get(g):  # as the log reads by the new design
-                        again.append((r["id"], g, y))
+                    reads = nc.recs[r["id"]]["f"].get(g)  # what the log says by the new design
+                    if back and reads != y and renamed(c.opts_was.get(n, {}).get(f, {}), reads) == v:
+                        now[-1] = reads  # going back: what it was called before the names were joined
+                    elif reads != y:
+                        again.append((r["id"], g, y, None))
                         eg.append((v, y))
+                    elif y != fit(fn[g], v):
+                        again.append((r["id"], g, y, True))
                 except ValueError:
                     several = several or r["deleted"] and len(as_list(v)) > 1 and not fn[g].get("many")
                     for x in as_list(v):
@@ -2706,6 +2713,25 @@ def keep_names(new, old):
                     z["was"] = as_list(z["was"]) + more
 
 
+def old_copies(root):
+    """What reads this CRM with other code than this, and may not know that an option can be renamed."""
+    out, nums = [], lambda v: [int(x) for x in re.findall(r"\d+", v)]
+    try:
+        with open(os.path.join(root, "crm.py"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r'^VERSION = "([\d.]+)"', f.read(), re.M)
+        if m and nums(m[1]) < nums(VERSION):
+            out.append("run upgrade, the script in this folder is %s" % m[1])
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(root, ".cloud.json"), encoding="utf-8") as f:
+            if json.load(f).get("slug"):
+                out.append("publish the live page's files again if they are older than this script")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
 def quoting(c, old):
     """What still names a stage or option by the name it had before this change. It would find nothing now, without a word."""
     gone = {}
@@ -2749,7 +2775,7 @@ def cmd_schema(a, c):
                 z = y["fields"].get(f) or y["fields"].get(f1) or {}
                 for w, n in opt_was(d).items():
                     names = [opt_name(q) for q in as_list(z.get("options"))]
-                    if w in names and n not in names:
+                    if w in names and n not in names and n not in opt_was(z):  # of two that were joined, the first
                         q = z["options"][names.index(w)]
                         q = z["options"][names.index(w)] = q if isinstance(q, dict) else {"name": q}
                         q["was"] = as_list(q.get("was")) + [n]
@@ -2768,7 +2794,7 @@ def cmd_schema(a, c):
         raise CrmError("the new schema has problems:\n  - " + "\n  - ".join(errs))
     # what the last change of design wrote again goes back too
     mine = {t for t, x in c.txs.items() if t not in c.undone and a.action == "revert" and x["events"][0].get("src") == "schema:" + last["tx"]}
-    msgs, risky, again = schema_diff(Crm(c.root, c.who, c.schema, mine) if mine else c, new)
+    msgs, risky, again = schema_diff(Crm(c.root, c.who, c.schema, mine) if mine else c, new, a.action == "revert")
     if new == c.schema:
         return print("no changes")
     for m in msgs:
@@ -2791,14 +2817,17 @@ def cmd_schema(a, c):
     if again:
         nc = Crm(c.root, still(c, new))
         since = nc.stage_since()
-        for i, f, v in again:  # a stage by another name was still entered when it was
-            nc.emit("put", id=i, set={f: v}, src="schema:" + tx, at=since.get(i) if f == nc.stage_of.get(nc.recs[i]["o"]) else None)
+        for i, f, v, name in again:  # a stage by another name was still entered when it was
+            nc.emit("put", id=i, set={f: v}, src="schema:" + tx, renamed=name, at=since.get(i) if f == nc.stage_of.get(nc.recs[i]["o"]) else None)
         nc.commit()
     print("applied")
     nc = Crm(c.root, still(c, new))
     views().follow(nc, c, sys.modules[__name__])
     for x in quoting(nc, c):
         print("note: " + x)
+    late = old_copies(c.root) if any(m.startswith("rename '") for m in msgs) else []
+    if late:
+        print("note: so that every copy knows the old name: " + ", and ".join(late))
 
 
 def kv(pairs):
