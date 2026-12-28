@@ -90,6 +90,9 @@ class Checked(Base):
         for text, joined in (("First,Last,Email\nJo,Ash,jo@x.com\n", True), ("Name,Last,Email\nJo,2026-01-02,jo@x.com\n", False),
                              ("Name,First,Last,Email\nJo Li,Jo,Li,jo@x.com\n", False), ("First,Last,Email\nJo,2026-11-02,jo@x.com\n", False)):
             self.assertEqual("join" in str(self.look("contact", text)[1]), joined, text)
+        for o, head in (("company", "Company"), ("company", "Account Name"), ("deal", "Deal name")):
+            self.assertNotIn("join", str(self.look(o, head + ",First,Last,City\nBirch,Jo,Li,Troy\n")[1]), head)
+        self.assertIn("join", str(self.look("contact", "Company,First,Last\nBirch,Jo,Li\n")[1]))
 
     def test_addresses_in_a_note_stay(self):
         with open(os.path.join(self.tmp, "x.csv"), "wb") as f:  # the same line ends on every system
