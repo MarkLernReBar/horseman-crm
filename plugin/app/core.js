@@ -15,6 +15,36 @@
     crypto.getRandomValues(b)
     return prefix + '_' + [...b].map((x) => ALPHA[x % ALPHA.length]).join('')
   }
+  // the browser's own answers later, and a change is worked out in one go
+  function sha256(text) {
+    const root = (n, k) => Math.floor((n ** (1 / k) % 1) * 2 ** 32) | 0,
+      P = []
+    for (let n = 2; P.length < 64; n++) if (P.every((p) => n % p)) P.push(n)
+    const K = P.map((p) => root(p, 3)),
+      h = P.slice(0, 8).map((p) => root(p, 2)),
+      m = new TextEncoder().encode(text),
+      b = new Uint8Array((((m.length + 8) >> 6) + 1) << 6),
+      dv = new DataView(b.buffer),
+      rot = (x, n) => (x >>> n) | (x << (32 - n))
+    b.set(m)
+    b[m.length] = 128
+    dv.setUint32(b.length - 4, m.length * 8)
+    for (let o = 0; o < b.length; o += 64) {
+      const w = P.map((_, i) => (i < 16 ? dv.getInt32(o + i * 4) : 0))
+      for (let i = 16; i < 64; i++)
+        w[i] = (w[i - 16] + (rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3)) + w[i - 7] + (rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10))) | 0
+      let [a, c, d, e, f, g, j, k] = h
+      for (let i = 0; i < 64; i++) {
+        const x = (k + (rot(f, 6) ^ rot(f, 11) ^ rot(f, 25)) + ((f & g) ^ (~f & j)) + K[i] + w[i]) | 0,
+          y = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & c) ^ (a & d) ^ (c & d))) | 0
+        ;[a, c, d, e, f, g, j, k] = [(x + y) | 0, a, c, d, (e + x) | 0, f, g, j]
+      }
+      ;[a, c, d, e, f, g, j, k].forEach((x, i) => (h[i] = (h[i] + x) | 0))
+    }
+    return h.flatMap((x) => [x >>> 24, (x >>> 16) & 255, (x >>> 8) & 255, x & 255])
+  }
+  // an id worked out from what called for the thing, so two copies that both make it make one and the same: same_id() in scripts/crm.py
+  const sameId = (prefix, key) => prefix + '_' + sha256(key).slice(0, 9).map((x) => ALPHA[x % ALPHA.length]).join('')
   // the same as norm_title() in scripts/crm.py: a mark is part of a word, and so is the end of "C++" and "C#"
   function norm(s) {
     const one = (x) => x.replace(/\s+/g, ' ').trim(),
@@ -128,10 +158,11 @@
       redirect: {},
       txs: {},
       undone: new Set(),
+      purged: new Set(),
       lastT: '',
     })
     const seen = new Set(),
-      purged = new Set()
+      purged = s.purged
     const evs = events.filter((e) => {
       if (!sound(e)) return false
       const k = e.tx + '#' + e.n
@@ -167,7 +198,7 @@
       if (!r) {
         if (!e.o) return
         r = s.recs[i] = { id: i, o: s.objWas[e.o] || e.o, f: {}, created: at, by: e.w, updated: e.t, deleted: false, ext: [] }
-      }
+      } else if (e.once) return // made in two copies that were joined since
       const was = s.fldWas[r.o] || {},
         neu = {}
       r.updated = e.t
@@ -602,6 +633,7 @@
       lines = [],
       notes = [],
       names = {}
+    let used = null
     // a required field left empty is said, not refused, as in scripts/crm.py
     const missing = (i, only) => {
       const r = s.recs[i],
@@ -694,14 +726,22 @@
         p = got && got[0] !== '{' ? ((s.schema.people || []).length ? (person(s, got) || {}).id : got) : null
       return p || Object.entries(s.objects[r.o].fields).filter(([f, d]) => d.type === 'person' && !d.many && r.f[f]).map(([f]) => r.f[f])[0]
     }
-    const entered = (i, st, from) => {
+    // the id of what a rule or a stage makes, as _made() in scripts/crm.py names it. If this page knows that one already, this is another time
+    const made = (prefix, once) => {
+      if (!once) return id(prefix)
+      let i = sameId(prefix, once)
+      used = used || new Set(Object.values(s.txs).flatMap((x) => x.events.map((e) => e.id))) // undone ones too
+      for (let n = 1; s.recs[i] || s.tasks[i] || s.purged.has(i) || used.has(i); n++) i = sameId(prefix, once + '#' + n)
+      return i
+    }
+    const entered = (i, st, from, once) => {
       if (!st || !st.on_enter) return
       const r = s.recs[i],
         own = taskOwner(i, st.on_enter.owner)
       const fs = s.objects[r.o].fields,
         ti = st.on_enter.task.replace(/\{([a-z0-9_]+)\}/g, (all, f) => (f === 'title' ? title(s, i) : f === 'today' ? today(s) : f === 'id' ? i : fs[f] ? show(s, fs[f], r.f[f]) : all)),
         due = plus(today(s), Number(st.on_enter.in_days || 0))
-      emit({ op: 'task', id: id('task'), set: { title: ti, due, owner: own || who }, on: [i], src: from })
+      emit({ op: 'task', id: made('task', once ? once + '#enters' : 'stage:' + st.name + '#' + i + '#' + today(s)), once: 1, set: { title: ti, due, owner: own || who }, on: [i], src: from })
       lines.push('Task: ' + ti + ', due ' + due)
     }
     // ---- rules, as _holds(), _fire() and _act() in scripts/crm.py run them
@@ -745,11 +785,14 @@
         const r = s.recs[i],
           w = ru.when
         if (w.object !== r.o || !(trig in w) || (trig !== 'created' && w[trig] !== detail) || !holds(r, ru.if)) continue
-        for (const a of ru.then) {
+        // two calls are two occasions; the same change on the same day, unseen by each other, is one
+        const key = trig === 'logged' ? null : 'rule:' + ru.name + '#' + i + '#' + JSON.stringify(blank(r.f[detail]) ? null : r.f[detail]) + '#' + today(s)
+        for (const [n, a] of ru.then.entries()) {
+          const once = key && key + '#' + n
           try {
-            if (a.task) step({ do: 'task', title: fill(i, a.task), due: '+' + Math.trunc(a.in_days || 0) + 'd', on: [i], owner: taskOwner(i, a.owner) }, 'rule:' + ru.name)
-            else if (a.set) step({ do: 'set', ref: i, set: fillAll(i, a.set) }, 'rule:' + ru.name)
-            else step({ do: 'add', object: a.add.object, set: fillAll(i, a.add.set) }, 'rule:' + ru.name)
+            if (a.task) step({ do: 'task', title: fill(i, a.task), due: '+' + Math.trunc(a.in_days || 0) + 'd', on: [i], owner: taskOwner(i, a.owner) }, 'rule:' + ru.name, once)
+            else if (a.set) step({ do: 'set', ref: i, set: fillAll(i, a.set) }, 'rule:' + ru.name, once)
+            else step({ do: 'add', object: a.add.object, set: fillAll(i, a.add.set) }, 'rule:' + ru.name, once)
           } catch (e) {
             if (!(e instanceof Stop)) throw e
             if (!e.exists) lines.push("Rule '" + ru.name + "' could not run: " + e.message)
@@ -757,7 +800,7 @@
         }
       }
     }
-    const step = (op, rule) => {
+    const step = (op, rule, once) => {
       let i
       const at = op.at ? when(s, op.at) : undefined
       if (op.do === 'add') {
@@ -784,10 +827,10 @@
           if (h) throw Object.assign(new Stop(title(s, h.id) + ' is already here'), { field: ob.title, id: h.id, same: true })
         }
         const st = gate(o, {}, v)
-        i = id(o)
-        emit({ op: 'put', id: i, o, set: v, at, src: rule })
+        i = made(o, once)
+        emit({ op: 'put', id: i, o, once: once ? 1 : undefined, set: v, at, src: rule })
         lines.push('Add ' + o.replace(/_/g, ' ') + ': ' + v[ob.title])
-        entered(i, st, rule)
+        entered(i, st, rule, once)
         fire(rule, i, 'created')
         for (const f of Object.keys(s.recs[i].f)) fire(rule, i, 'changed', f)
         if (sf) fire(rule, i, 'enters', s.recs[i].f[sf])
@@ -811,7 +854,7 @@
           lines.push(title(s, i) + ': ' + k.replace(/_/g, ' ') + (x == null ? ' cleared' : ' is ' + show(s, fs[k], x)))
         for (const [k, x] of Object.entries(c.rm)) lines.push(title(s, i) + ': remove ' + k.replace(/_/g, ' ') + ' ' + show(s, fs[k], x))
         emit({ op: 'put', id: i, set: some(c.set), add: some(c.add), rm: some(c.rm), at, src: rule })
-        entered(i, st, rule)
+        entered(i, st, rule, once)
         for (const f of uniq([c.set, c.add, c.rm].flatMap(Object.keys))) {
           fire(rule, i, 'changed', f)
           if (f === s.stage[r.o]) fire(rule, i, 'enters', s.recs[i].f[f])
@@ -832,10 +875,11 @@
         if (!String(op.title || '').trim()) throw new Stop('the task needs a title')
         const ev = op.every ? every(op.every) : null,
           due = op.due ? parseDate(s, op.due) : ev ? later(today(s), ev) : null
-        i = id('task')
+        i = made('task', once)
         emit({
           op: 'task',
           id: i,
+          once: once ? 1 : undefined,
           set: { title: String(op.title).trim(), due, owner: op.owner ? coerce(s, { type: 'person' }, op.owner) : who, ...(ev ? { every: ev } : {}) },
           on: uniq(list(op.on).map((x) => one(x))),
           src: rule,
@@ -970,5 +1014,6 @@
     blank,
     list,
     optName: name,
+    sameId,
   }
 })
