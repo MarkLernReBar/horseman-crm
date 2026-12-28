@@ -341,7 +341,8 @@ def draft(m, c, o, heads, rows):
     else:
         conv = None
     linked = any(d["type"] == "link" and set(same(x)) & set(SAME[0]) for d in fs.values() for x in m.as_list(d.get("to")))
-    if "first" in by and "last" in by:  # "Last" alone may be when they last spoke
+    word = lambda h: not any(re.search(r"[\d@]", r[h]) for _, r in rows)
+    if "first" in by and "last" in by and "name" not in by and "full name" not in by and word(by["first"]) and word(by["last"]):  # they may also be dates: first and last spoken to
         by = {"first name": by["first"], "last name": by["last"], **by}
     if t and "first name" in by and "last name" in by:
         out[by["first name"]], out[by["last name"]] = t, {"field": t, "join": " "}

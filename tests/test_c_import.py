@@ -86,9 +86,10 @@ class Checked(Base):
         self.assertRegex(out, r"(?s)1 phone numbers in the CRM have something else.*'Oak' .*21255501011; line 2 says '212-555-0101 press 1'")
 
     def test_first_and_last_are_a_name(self):
-        for heads, name in (("First,Last,Email", "Jo Ash"), ("Name,Last,Email", "Jo")):
-            out = self.look("contact", heads + "\nJo,Ash,jo@x.com\n")[0]
-            self.assertEqual("join" in out, name == "Jo Ash", out)
+        """Unless they are the days of the first and the last talk."""
+        for text, joined in (("First,Last,Email\nJo,Ash,jo@x.com\n", True), ("Name,Last,Email\nJo,2026-01-02,jo@x.com\n", False),
+                             ("Name,First,Last,Email\nJo Li,Jo,Li,jo@x.com\n", False), ("First,Last,Email\nJo,2026-11-02,jo@x.com\n", False)):
+            self.assertEqual("join" in str(self.look("contact", text)[1]), joined, text)
 
     def test_addresses_in_a_note_stay(self):
         with open(os.path.join(self.tmp, "x.csv"), "wb") as f:  # the same line ends on every system
