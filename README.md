@@ -35,3 +35,15 @@ Then connect your email and say **"set me up"**, or say "build me a CRM" and a s
 Please run the quality tests with any change to a skill, and add a case for anything Claude got wrong for you. Starter designs for trades and industries we don't know are especially welcome in `plugin/skills/build/starters`.
 
 MIT license. Not affiliated with any of the products named here.
+
+## Other Claude plugins in this suite
+
+Five free plugins that replace everyday business software inside Claude. Every fact links to its source and people make the decisions.
+
+| Plugin | What it replaces |
+| --- | --- |
+| **Horseman CRM** (this repo) | Headless CRM with quote-linked deal updates and undo |
+| [Ichabod](https://github.com/MarkLernReBar/ichabod) | Sales call analysis, deal risk, and coaching tied to transcript quotes |
+| [Van Tassel](https://github.com/MarkLernReBar/van-tassel) | Hiring, blind application review, and mobile interview scorecards |
+| [Van Winkle](https://github.com/MarkLernReBar/van-winkle) | RFP and security questionnaire answers inside the customer's Excel or Word file |
+| [Tarry](https://github.com/MarkLernReBar/tarry) | Project scheduling that forecasts finish dates and cascade delays |
